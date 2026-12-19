@@ -1,0 +1,36 @@
+// Keeps the app working without internet.
+// App files: newest version when online, saved copy otherwise. Illustrations: saved once.
+const APP = 'app-v1', IMG = 'img-v1';
+const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'js/app.js', 'js/art.js', 'js/bossfight.js', 'js/config.js', 'js/cutscene.js', 'js/dev.js', 'js/intro.js', 'js/body.js', 'js/engine.js', 'js/exercises.js', 'js/sfx.js', 'js/store.js',
+  ...['squatzilla', 'squatzilla-roar', 'rustking', 'rustking-roar', 'rustking-shade', 'floor', 'room0l', 'room0r', 'room1l', 'room1r', 'room2l', 'room2r', 'room3l', 'room3r'].map((n) => `img/boss/${n}.webp`)];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(APP).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== APP && k !== IMG).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', (e) => {
+  const { request } = e, url = new URL(request.url);
+  if (request.method !== 'GET') return;
+  if (url.hostname === 'cdn.jsdelivr.net') {
+    e.respondWith(caches.open(IMG).then(async (c) => {
+      const hit = await c.match(request.url);
+      if (hit) return hit;
+      const res = await fetch(request.url, { mode: 'cors' });
+      if (res.ok) c.put(request.url, res.clone());
+      return res;
+    }));
+  } else if (url.origin === location.origin) {
+    e.respondWith((async () => {
+      const c = await caches.open(APP);
+      const saved = () => c.match(request, { ignoreSearch: true }).then((r) => r || (request.mode === 'navigate' ? c.match('index.html') : undefined));
+      const net = fetch(request, { cache: 'no-cache' }).then((res) => { if (res.ok) c.put(request, res.clone()); return res; });
+      net.catch(() => {}); // handled below
+      // Weak signal in the gym: after 3 seconds, use the saved copy.
+      const slow = new Promise((r) => setTimeout(r, 3000)).then(saved);
+      try { return (await Promise.race([net, slow])) || (await net); } catch { return (await saved()) || Response.error(); }
+    })());
+  }
+});

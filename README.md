@@ -1,0 +1,40 @@
+# IRONVOLT (working title)
+
+A workout tracker with levels, quests, skills and weekly rogue-like runs. It is a web app: no build step, no account, works offline. All data stays on the phone.
+
+## Change the game
+
+| What | Where |
+|---|---|
+| XP, level curves, decay, schemes, ranks, quests, perks, bosses, skills | `js/config.js` |
+| Hidden category of each exercise | last column in `js/exercises.js` |
+| One exercise only | `TUNING.exercises` in `js/config.js` |
+| Studies behind the level numbers | `RESEARCH.md` |
+| The 21 muscles, their groups and the color scale of the levels | `js/config.js` (`PARTS`, `TIERS`) |
+| Ready-made workouts and splits, types of workout and their colors | `js/config.js` (`STARTER_...`, `KINDS`) |
+
+To try values inside the app: Settings, tap the version number 7 times, then open **Tuning lab**. Exercise pages then also show the hidden category.
+
+Levels are never stored. They are recalculated from the recorded sets, so a new algorithm also applies to the past.
+
+## Files
+
+- `js/engine.js`: all calculations, no screen code
+- `js/app.js`: screens and actions
+- `js/dev.js`: the Dev tab. It plays the animations and simulates events on a copy of the data. Hide it with `APP.dev` in `js/config.js`.
+- `js/store.js`: saving and backups
+- `js/body.js`: the body, one shape per muscle, for a man and a woman. Colors of the app: `THEMES` in `js/config.js`
+- `js/intro.js`: the first-launch poster and its two animations. Goals and suggested splits: `GOALS` in `js/config.js`
+- `js/cutscene.js`, `js/art.js`: animations and icons
+- `js/bossfight.js`: the entrance of a boss. Its pictures are in `img/boss`, cut from the drawings in `art/source` by `art/build.py`. Its sounds: `js/sfx.js`
+- `sw.js`: offline use. Add new files to its list.
+
+## Test
+
+    /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
+
+## Run on this Mac
+
+    python3 -m http.server 8123 --bind 127.0.0.1
+
+Then open http://localhost:8123

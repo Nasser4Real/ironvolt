@@ -1,0 +1,379 @@
+// ============================================================================
+//  BEHIND THE SCENES: every number and rule of the game lives in this file.
+//  Levels, decay, quests, perks and skills are recalculated from the raw workout
+//  log each time, so changing a value here also corrects all past progress.
+//  The same values can be tried live in Settings > Tuning lab.
+// ============================================================================
+
+export const APP = { noName: 'No name', name: 'IRONVOLT', version: '0.1.0',
+  dev: true, // the Dev tab, with every animation and simulation. Put false before sharing the app.
+};
+
+// Illustrations are loaded from this pinned address and kept on the phone for offline use.
+export const IMAGE_BASE =
+  'https://cdn.jsdelivr.net/gh/bryllim/workout-guide@aac599224bb9780305239607ef98540b7e0ce389/packages/workout-guide/assets/';
+
+// The bars with a level.
+export const MUSCLES = {
+  chest:     { name: 'Chest',     color: '#ff4f9a' },
+  back:      { name: 'Back',      color: '#9d7bff' },
+  shoulders: { name: 'Shoulders', color: '#ffc233' },
+  arms:      { name: 'Arms',      color: '#2fe0ff' },
+  legs:      { name: 'Legs',      color: '#3dff9a' },
+  core:      { name: 'Core',      color: '#ff8a3d' },
+  cardio:    { name: 'Cardio',    color: '#1fe0c8' },
+};
+
+// The 21 muscles of the drawing (js/body.js), used by the exercise table. Each one has its own level.
+// bar: its group above, used for the plan of the day, quests and player XP. also: other words for the search.
+// helper: few or no exercises have it as main muscle, so helping is enough to count as planned and trained.
+export const PARTS = {
+  chest: { name: 'Chest', bar: 'chest', also: 'pecs' },
+  frontdelt: { name: 'Front delts', bar: 'shoulders', also: 'shoulder anterior deltoid' }, sidedelt: { name: 'Side delts', bar: 'shoulders', also: 'shoulder middle lateral deltoid' },
+  reardelt: { name: 'Rear delts', bar: 'shoulders', also: 'shoulder posterior deltoid' }, rotatorcuff: { name: 'Rotator cuff', bar: 'shoulders', also: 'infraspinatus supraspinatus teres minor subscapularis', helper: true },
+  uppertraps: { name: 'Upper traps', bar: 'back', also: 'trapezius' }, lowertraps: { name: 'Mid-lower traps', bar: 'back', also: 'trapezius middle rhomboids upper' },
+  lats: { name: 'Lats', bar: 'back', also: 'latissimus dorsi' }, teresmajor: { name: 'Teres major', bar: 'back', helper: true }, lowerback: { name: 'Lower back', bar: 'back', also: 'erector spinae' },
+  biceps: { name: 'Biceps', bar: 'arms' }, triceps: { name: 'Triceps', bar: 'arms' }, brachioradialis: { name: 'Brachioradialis', bar: 'arms', also: 'forearm' }, forearms: { name: 'Forearms', bar: 'arms', also: 'grip' },
+  abs: { name: 'Abs', bar: 'core' }, obliques: { name: 'Obliques', bar: 'core' },
+  glutes: { name: 'Glutes', bar: 'legs' }, quads: { name: 'Quads', bar: 'legs' }, hamstrings: { name: 'Hamstrings', bar: 'legs' }, adductors: { name: 'Adductors', bar: 'legs', also: 'groin' }, calves: { name: 'Calves', bar: 'legs' },
+};
+export const PART_GROUPS = [
+  ['Chest and shoulders', ['chest', 'frontdelt', 'sidedelt', 'reardelt', 'rotatorcuff']], ['Back', ['uppertraps', 'lowertraps', 'lats', 'teresmajor', 'lowerback']],
+  ['Arms', ['biceps', 'triceps', 'brachioradialis', 'forearms']], ['Core', ['abs', 'obliques']], ['Legs', ['quads', 'hamstrings', 'glutes', 'adductors', 'calves']],
+];
+// Exercises created by the user in an older version have one broad word instead of these muscles.
+export const BROAD = { Back: ['lats', 'lowertraps'], Shoulders: ['frontdelt', 'sidedelt'], Core: ['abs', 'obliques'], Cardio: ['cardio'] };
+// The shared color scale: [from this level, color, name]. Every muscle climbs the same one.
+export const TIERS = [
+  [1, '#8b95ae', 'grey'], [3, '#4a8dff', 'blue'], [6, '#1fe0c8', 'turquoise'], [10, '#a06bff', 'violet'], [15, '#ff3d8b', 'pink'], [22, '#ffc93d', 'gold'],
+];
+export const tierOf = (level) => TIERS.filter(([from]) => level >= from).pop();
+
+// ---- COLORS OF THE APP -------------------------------------------------------------
+// accent: main neon. second, sun, sky: animations. link: small text buttons. glow: top of every page.
+export const THEMES = {
+  lime:    { name: 'Lime',        accent: '#c6ff3d', second: '#ff4f9a', link: '#2fe0ff', sun: '#ff9a3d', sky: '#190b2e', glow: '#1d1440' },
+  vice:    { name: 'Vice',        accent: '#ff3d8b', second: '#ff9a3d', link: '#2fe0ff', sun: '#ffb13d', sky: '#260b36', glow: '#33103f' },
+  voltage: { name: 'Voltage',     accent: '#1fe4ff', second: '#b14cff', link: '#c79bff', sun: '#8a5bff', sky: '#0b1238', glow: '#0b2848' },
+  violet:  { name: 'Ultraviolet', accent: '#b07bff', second: '#ff5fa8', link: '#6fd8ff', sun: '#ff6fb5', sky: '#1b0b3a', glow: '#271258' },
+  magma:   { name: 'Magma',       accent: '#ff7a1f', second: '#ff3d5a', link: '#ffc933', sun: '#ffd23d', sky: '#2b0d12', glow: '#3a160e' },
+  cobalt:  { name: 'Cobalt',      accent: '#5b95ff', second: '#3dffc8', link: '#5ff0d0', sun: '#49e6ff', sky: '#0a1140', glow: '#0f2058' },
+};
+export const DEFAULT_THEME = 'vice';
+export const THEME = { ...THEMES[DEFAULT_THEME] }; // the colors in use now, see setTheme in art.js
+
+// Life skills: what training gives you outside the app.
+export const TRAITS = {
+  strength:  { name: 'Strength',    get color() { return THEME.accent; } },
+  endurance: { name: 'Endurance',   color: '#1fe0c8' },
+  mobility:  { name: 'Flexibility', color: '#ffb13d' },
+  balance:   { name: 'Balance',     color: '#9d7bff' },
+};
+
+// Types of workout, each with its own color and look in the week circles.
+// The type comes from the exercises, unless it is chosen by hand in the workout.
+// look: solid | outline | glow | dashed
+export const KINDS = {
+  strength: { name: 'Strength',   get color() { return THEME.accent; }, look: 'solid' },
+  cardio:   { name: 'Cardio',     color: '#1fe0c8', look: 'outline' },
+  core:     { name: 'Core',       color: '#a98bff', look: 'glow' },
+  stretch:  { name: 'Stretching', color: '#ffb13d', look: 'dashed' },
+};
+
+// The studies behind the numbers marked [1] to [9] are in RESEARCH.md.
+export const TUNING = {
+  // ---- XP ------------------------------------------------------------------
+  xp: {
+    perSet: 10,            // one good set on the main muscle
+    perCardioMinute: 2.5,  // one minute of cardio
+    maxCardioMinutes: 120, // per exercise, so a typo cannot give 50 levels
+    primaryShare: 1,       // share of set XP for the main muscle
+    secondaryShare: 0.5,   // share for each helping muscle [1]
+    minEffort: 0.25,       // a set far below the target reps still gives this share
+    softCapSets: 11,       // sets per muscle in one session before XP slows down [2]
+    softCapMult: 0.5,
+    prBonus: 25,           // bonus for each personal record
+  },
+
+  // ---- MUSCLE AND CARDIO LEVELS (not the player level, which counts all the work) ----
+  growth: {
+    // Each extra weekly set gives a bit less [1]. A muscle gets full XP per set at `sets` a week, more per set below, less above.
+    // The week is the last `days` days, so the way the sets are spread over the week does not matter. power: 1 = no slowdown.
+    weekly: { sets: 10, power: 0.6, maxBonus: 1.5, days: 6.5 },
+    // Cardio: the same idea with minutes [3]. perMinute: XP at `minutes` a week.
+    cardio: { minutes: 150, power: 0.65, maxBonus: 1.5, perMinute: 0.67 },
+    // Value of one rep: the heavier the weight, the more it counts [6] [11] [12]. possible = reps you could do with this weight, from your one-rep max.
+    // A set gives reps / (possible - spare), never more than 1. Below `floor` reps a set cannot be full. Holds: seconds, with share of your record.
+    // The one-rep max is the best of the last `sessions` sessions and of today.
+    reps: { floor: 6, spare: 2, sessions: 5, holdShare: 0.8 },
+    regain: 2,             // a lost level comes back this many times faster [5]
+  },
+  // ---- STRENGTH (life skill and exercise levels) ----
+  strength: {
+    fullSets: 2,           // sets per exercise and session with full XP... [2]
+    extraSet: 0.5,         // ...then this share for the next ones
+    load: { at: 0.6, value: 0.4, slope: 2 }, // strength of a set: 0.4 at 60% of the one-rep max, full from 90%. Heavy weights build more strength [6] [13]
+    skillRate: 0.5,        // life skill XP for each strength XP
+  },
+
+  // ---- LEVEL CURVES: total XP for level n = base * (n - 1) ^ power ------------
+  curves: {
+    muscle:   { base: 26,  power: 2 }, // fast at first, then slower, as in long studies [7]. 100 XP a week = level 15 after 1 year, 22 after 2
+    trait:    { base: 60,  power: 1.6 },
+    exercise: { base: 40,  power: 1.5 },
+    player:   { base: 220, power: 1.6 },
+  },
+  exerciseGainXp: 12,      // exercise XP for each 1% of strength gained since day one
+
+  // ---- DECAY: levels drop when a planned muscle is not trained -----------
+  decay: {
+    holdDays: 7,           // a planned muscle keeps its level this many whole days. One session a week is enough [9]. Stricter than the studies [8], for the game
+    minSets: 2,            // sets (helping muscles count half) needed to count as trained
+    perDay: 0.015,         // then it loses 1.5% of its XP per day
+    floor: 0.4,            // never below this share of its best ever XP (about 60% of the level)
+    cardio: { holdDays: 7, perDay: 0.02 }, // fitness fades sooner than muscle [8]
+    unplannedDays: null,   // muscles absent from your splits: null = never drop, or a number of days
+  },
+
+  // ---- HIDDEN CATEGORIES (last column of exercises.js) ---------------------------
+  // xp: multiplier | size: multiplier for the muscle levels (xp if absent; heavy and light sets build the same muscle [6]) | scheme: default scheme | step: weight step multiplier | traits: life skill shares
+  categories: {
+    power_lower:  { xp: 1.4, size: 1, scheme: 'heavy',      step: 2, traits: { strength: 1 } },
+    power_upper:  { xp: 1.2, size: 1, scheme: 'heavy',      step: 1, traits: { strength: 1 } },
+    accessory:    { xp: 1.0, scheme: 'highrep',    step: 1, traits: { strength: 0.7, endurance: 0.2 } },
+    isolation:    { xp: 0.8, size: 1, scheme: 'highrep',    step: 1, traits: { strength: 0.5, endurance: 0.2 } },
+    bodyweight:   { xp: 1.0, scheme: 'bodyweight', step: 1, traits: { strength: 0.6, endurance: 0.4 } },
+    balance:      { xp: 1.1, scheme: 'bodyweight', step: 1, traits: { balance: 1, strength: 0.4 } },
+    hold:         { xp: 0.9, scheme: 'hold',       step: 1, traits: { endurance: 0.4, balance: 0.4, strength: 0.3 } },
+    conditioning: { xp: 1.0, scheme: 'bodyweight', step: 1, traits: { endurance: 1 } },
+    mobility:     { xp: 0.5, scheme: 'stretch',    step: 1, traits: { mobility: 2 } },
+    cardio:       { xp: 1.0, scheme: 'steady',     step: 1, traits: { endurance: 1 }, cardio: true, otherShare: 0.2 },
+  },
+
+  // ---- FINE-TUNING OF SINGLE EXERCISES ---------------------------------------------
+  // Any of: category, xp (extra multiplier), scheme, stepKg, stepLb, muscles, traits, curve
+  exercises: {
+    // Example: 'bench-press': { xp: 1.1, muscles: { chest: 1, arms: 0.4, shoulders: 0.4 } },
+    'side-plank':            { scheme: 'hold' },
+    'bulgarian-split-squat': { scheme: 'highrep' },
+    'step-up':               { scheme: 'highrep' },
+    'single-leg-romanian-deadlift': { scheme: 'highrep' },
+    'deadlift':              { muscles: { legs: 1, back: 0.8, arms: 0.3, core: 0.5 } },
+    'sumo-deadlift':         { muscles: { legs: 1, back: 0.6, arms: 0.3, core: 0.5 } },
+    'trap-bar-deadlift':     { muscles: { legs: 1, back: 0.6, arms: 0.3, core: 0.5 } },
+  },
+
+  // ---- PROGRESSION SCHEMES -----------------------------------------------------------
+  // All work the same way: stay in the min-max range, and when every set reaches max,
+  // move up. unit: reps | sec | min. fits: exercise types that can use the scheme.
+  schemes: {
+    heavy:      { name: 'Heavy',      unit: 'reps', sets: 4, min: 4,  max: 6,  rest: 180, fits: ['weight', 'assist'] },
+    highrep:    { name: 'High-rep',   unit: 'reps', sets: 3, min: 10, max: 15, rest: 90,  fits: ['weight', 'assist'] },
+    bodyweight: { name: 'Bodyweight', unit: 'reps', sets: 3, min: 6,  max: 15, rest: 90,  fits: ['body', 'weight', 'assist'] },
+    hold:       { name: 'Hold',       unit: 'sec',  sets: 3, min: 20, max: 60, rest: 60,  add: 5, fits: ['hold', 'carry'] },
+    stretch:    { name: 'Stretch',    unit: 'sec',  sets: 2, min: 30, max: 60, rest: 15,  add: 5, fits: ['hold'] },
+    steady:     { name: 'Steady',     unit: 'min',  sets: 1, min: 15, max: 45, rest: 0,   add: 2, fits: ['cardio'] },
+  },
+  progression: {
+    missesBeforeDrop: 2,   // sessions in a row below the minimum before going lighter
+    dropTo: 0.9,           // ...to 90% of the weight
+    layoffDays: 28,        // after a break this long, restart lighter
+    layoffTo: 0.9,
+    repsInReserve: 2,      // safety margin when estimating a first weight from another scheme
+    e1rmMaxReps: 20,       // sets above this count as this many reps in the one-rep-max estimate
+  },
+  // First weight of an exercise, as a share of body weight, for a man of level Pro. Careful on purpose: the app adds weight quickly.
+  // lifts: one exercise (dumbbells: weight of one hand). categories: all the others.
+  start: {
+    level: { noob: 0.6, pro: 1, hacker: 1.6 },
+    woman: { chest: 0.6, back: 0.65, shoulders: 0.6, arms: 0.6, legs: 0.75, core: 0.75 },
+    highrep: 0.75, oneDumbbell: 0.4, bar: { kg: 20, lb: 45 },
+    categories: { power_lower: 0.5, power_upper: 0.35, accessory: 0.2, isolation: 0.1, balance: 0.2 },
+    lifts: {
+      squat: 0.5, 'front-squat': 0.4, deadlift: 0.6, 'romanian-deadlift': 0.45, 'hip-thrust': 0.6, 'leg-press': 0.9, 'leg-extension': 0.3, 'leg-curl': 0.25, 'standing-calf-raise': 0.4,
+      'bench-press': 0.45, 'close-grip-bench-press': 0.35, 'incline-bench-press': 0.38, 'overhead-press': 0.28, 'barbell-row': 0.38, 'lat-pulldown': 0.45, 'seated-row': 0.4, 'face-pull': 0.12, 'cable-external-rotation': 0.04, 'side-lying-external-rotation': 0.025,
+      'tricep-pushdown': 0.18, 'lateral-raise': 0.05, 'rear-delt-fly': 0.05, 'bicep-curl': 0.09, 'hammer-curl': 0.1,
+    },
+  },
+  // Smallest weight step by equipment. Can be changed in Settings.
+  steps: {
+    kg: { Barbell: 2.5, Dumbbell: 2, Machine: 5, Cable: 2.5, Kettlebell: 4, other: 2.5 },
+    lb: { Barbell: 5,   Dumbbell: 5, Machine: 10, Cable: 5,  Kettlebell: 10, other: 5 },
+  },
+
+  // ---- RANKS (player level) --------------------------------------------------------------
+  ranks: [
+    [1, 'Rookie'], [4, 'Spark'], [8, 'Live Wire'], [13, 'Powerhouse'],
+    [19, 'High Voltage'], [26, 'Titan'], [34, 'Storm Bringer'], [45, 'Legend'],
+  ],
+
+  // ---- QUESTS ------------------------------------------------------------------------------
+  // The main quest each week is to do every planned workout. Side quests are drawn from this pool.
+  // stat: sessions | sets | prs | cardioMin | stretchSets | balanceSets | newExercises
+  //       | weakest (sets on your weakest muscle) | muscle:<bar>
+  mainQuestXp: 120,
+  sideQuestsPerWeek: 3,
+  sideQuests: [
+    { id: 'cardio20',  text: 'Do 20 minutes of cardio',              stat: 'cardioMin',    target: 20, xp: 50 },
+    { id: 'cardio45',  text: 'Do 45 minutes of cardio',              stat: 'cardioMin',    target: 45, xp: 90 },
+    { id: 'stretch4',  text: 'Do 4 stretching sets',                 stat: 'stretchSets',  target: 4,  xp: 40 },
+    { id: 'balance4',  text: 'Do 4 sets of balance exercises',       stat: 'balanceSets',  target: 4,  xp: 50 },
+    { id: 'weakest6',  text: 'Do 6 sets for your weakest: {muscle}', stat: 'weakest',      target: 6,  xp: 60 },
+    { id: 'core6',     text: 'Do 6 core sets',                       stat: 'muscle:core',  target: 6,  xp: 40 },
+    { id: 'pr1',       text: 'Break a personal record',              stat: 'prs',          target: 1,  xp: 60 },
+    { id: 'pr3',       text: 'Break 3 personal records',             stat: 'prs',          target: 3,  xp: 110 },
+    { id: 'new1',      text: 'Try an exercise you never did',        stat: 'newExercises', target: 1,  xp: 40 },
+    { id: 'sets50',    text: 'Finish 50 sets',                       stat: 'sets',         target: 50, xp: 70 },
+  ],
+  goalXp: 200,             // reaching one of your own main goals
+
+  // ---- RUNS (rogue-like) ----------------------------------------------------------------------
+  // The workouts planned in a week make a run. After each workout you pick 1 of 3 perks,
+  // active until the run ends. The last workout is a boss. Too slow and the run is lost.
+  run: {
+    maxDays: 9,
+    choices: 3,
+    bossXp: 80,
+    completeXp: 60,
+    bosses: ['The Rust King', 'Gravity Baron', 'Captain Couch', 'Lady Plateau', 'Doctor Snooze', 'The Skipper'],
+  },
+  // effect: { muscle | scheme | category | all, mult } or { noSoftCap } or { prMult } or { graceDays }
+  perks: [
+    { id: 'press',    icon: 'bolt',   name: 'Chest Current',  text: 'Chest XP +40%',                   effect: { muscle: 'chest', mult: 1.4 } },
+    { id: 'wings',    icon: 'bolt',   name: 'Wing Span',      text: 'Back XP +40%',                    effect: { muscle: 'back', mult: 1.4 } },
+    { id: 'boulder',  icon: 'bolt',   name: 'Boulder Coils',  text: 'Shoulder XP +40%',                effect: { muscle: 'shoulders', mult: 1.4 } },
+    { id: 'cables',   icon: 'bolt',   name: 'Live Cables',    text: 'Arm XP +40%',                     effect: { muscle: 'arms', mult: 1.4 } },
+    { id: 'pistons',  icon: 'bolt',   name: 'Pistons',        text: 'Leg XP +40%',                     effect: { muscle: 'legs', mult: 1.4 } },
+    { id: 'reactor',  icon: 'bolt',   name: 'Core Reactor',   text: 'Core XP +60%',                    effect: { muscle: 'core', mult: 1.6 } },
+    { id: 'turbine',  icon: 'bolt',   name: 'Heart Turbine',  text: 'Cardio XP +60%',                  effect: { muscle: 'cardio', mult: 1.6 } },
+    { id: 'anvil',    icon: 'weight', name: 'Anvil',          text: 'Heavy scheme XP +25%',            effect: { scheme: 'heavy', mult: 1.25 } },
+    { id: 'marathon', icon: 'weight', name: 'Slow Burn',      text: 'High-rep scheme XP +25%',         effect: { scheme: 'highrep', mult: 1.25 } },
+    { id: 'surge',    icon: 'star',   name: 'Surge',          text: 'All XP +12%',                     effect: { all: true, mult: 1.12 } },
+    { id: 'overtime', icon: 'timer',  name: 'Overtime',       text: 'Extra sets keep their full XP',   effect: { noSoftCap: true } },
+    { id: 'records',  icon: 'trophy', name: 'Record Hunter',  text: 'Personal records pay double',     effect: { prMult: 2 } },
+    { id: 'battery',  icon: 'shield', name: 'Backup Battery', text: 'Levels hold 2 more days',         effect: { graceDays: 2 } },
+  ],
+
+  // ---- SKILLS TO UNLOCK ---------------------------------------------------------------------------
+  // need: { any: [exercise ids], reps | sec | km | min } | { any, bodyweight: times your weight }
+  //       | { trait, level } | { muscle, level }
+  skills: {
+    strength: [
+      { id: 'pushup20',   name: 'Solid Base',      text: '20 push-ups in a row',               need: { any: ['push-up'], reps: 20 } },
+      { id: 'pullup1',    name: 'Above the Bar',   text: 'Your first pull-up or chin-up',      need: { any: ['pull-up', 'chin-up', 'neutral-grip-pull-up'], reps: 1 } },
+      { id: 'bench1',     name: 'Own Weight',      text: 'Bench press your body weight',       need: { any: ['bench-press'], bodyweight: 1 } },
+      { id: 'pullup10',   name: 'Gravity Rebel',   text: '10 pull-ups in a row',               need: { any: ['pull-up', 'neutral-grip-pull-up'], reps: 10 } },
+      { id: 'squat15',    name: 'Pillar',          text: 'Squat 1.5 times your body weight',   need: { any: ['squat'], bodyweight: 1.5 } },
+      { id: 'dead2',      name: 'Earth Mover',     text: 'Deadlift twice your body weight',    need: { any: ['deadlift', 'sumo-deadlift', 'trap-bar-deadlift'], bodyweight: 2 } },
+      { id: 'dragon',     name: 'Dragon Flag',     text: '5 dragon flags in a row',            need: { any: ['dragon-flag'], reps: 5 } },
+    ],
+    endurance: [
+      { id: 'plank60',    name: 'Still as Steel',  text: 'Plank for 60 seconds',               need: { any: ['plank'], sec: 60 } },
+      { id: 'cardio30',   name: 'Second Wind',     text: '30 minutes of cardio without stopping', need: { any: ['running', 'cycling', 'rowing', 'swimming', 'elliptical', 'stair-climber', 'assault-bike', 'skierg', 'jump-rope'], min: 30 } },
+      { id: 'run5',       name: 'Five Alive',      text: 'Run 5 km',                           need: { any: ['running'], km: 5 } },
+      { id: 'endur6',     name: 'Big Engine',      text: 'Reach Endurance level 6',            need: { trait: 'endurance', level: 6 } },
+      { id: 'plank180',   name: 'Monument',        text: 'Plank for 3 minutes',                need: { any: ['plank'], sec: 180 } },
+      { id: 'run10',      name: 'Night Runner',    text: 'Run 10 km',                          need: { any: ['running'], km: 10 } },
+    ],
+    mobility: [
+      { id: 'mob2',       name: 'Loosened Up',     text: 'Reach Flexibility level 2',          need: { trait: 'mobility', level: 2 } },
+      { id: 'fold60',     name: 'Folding Knife',   text: 'Hold a forward fold for 60 seconds', need: { any: ['seated-forward-fold-stretch', 'hamstring-stretch'], sec: 60 } },
+      { id: 'cossack8',   name: 'Side Winder',     text: '8 Cossack squats in a row',          need: { any: ['cossack-squat'], reps: 8 } },
+      { id: 'mob5',       name: 'Elastic',         text: 'Reach Flexibility level 5',          need: { trait: 'mobility', level: 5 } },
+    ],
+    balance: [
+      { id: 'side45',     name: 'Tightrope',       text: 'Side plank for 45 seconds',          need: { any: ['side-plank'], sec: 45 } },
+      { id: 'slrdl10',    name: 'Flamingo',        text: '10 single-leg Romanian deadlifts',   need: { any: ['single-leg-romanian-deadlift'], reps: 10 } },
+      { id: 'pistol1',    name: 'One-Leg Wonder',  text: 'Your first pistol squat',            need: { any: ['pistol-squat'], reps: 1 } },
+      { id: 'lsit15',     name: 'Levitation',      text: 'L-sit for 15 seconds',               need: { any: ['l-sit-hold'], sec: 15 } },
+      { id: 'hspu1',      name: 'Upside Down',     text: 'Your first handstand push-up',       need: { any: ['wall-handstand-push-up', 'handstand-push-up'], reps: 1 } },
+    ],
+  },
+
+  streakMinSessions: 2,    // sessions a week to keep the weekly streak
+  backupReminderSessions: 5,
+};
+
+// ---- READY-MADE WORKOUTS ---------------------------------------------------------
+// Items: 'exercise' (default scheme) or ['exercise', 'scheme', sets]
+export const STARTER_WORKOUTS = [
+  { id: 'w-push',  name: 'Push',           items: ['bench-press', 'overhead-press', ['incline-dumbbell-press', 'highrep'], 'lateral-raise', 'tricep-pushdown'] },
+  { id: 'w-pull',  name: 'Pull',           items: ['barbell-row', 'lat-pulldown', 'seated-row', 'face-pull', 'bicep-curl'] },
+  { id: 'w-legs',  name: 'Legs',           items: ['squat', ['romanian-deadlift', 'highrep'], 'leg-press', 'leg-curl', 'standing-calf-raise'] },
+  { id: 'w-cardio',name: 'Cardio + Core',  items: ['running', 'plank', 'dead-bug', 'side-plank', 'hamstring-stretch'] },
+  { id: 'w-run',   name: 'Easy Run',       items: ['running', 'kneeling-hip-flexor-stretch', 'hamstring-stretch'] },
+  { id: 'w-upper', name: 'Upper Body',     items: ['bench-press', 'barbell-row', ['seated-dumbbell-press', 'highrep'], 'lat-pulldown', 'bicep-curl', 'tricep-pushdown'] },
+  { id: 'w-lower', name: 'Lower Body',     items: ['squat', ['hip-thrust', 'highrep'], 'bulgarian-split-squat', 'leg-curl', 'standing-calf-raise', 'plank'] },
+  { id: 'w-fulla', name: 'Full Body A',    items: ['squat', 'bench-press', 'seated-row', 'lateral-raise', 'plank'] },
+  { id: 'w-fullb', name: 'Full Body B',    items: ['deadlift', 'overhead-press', 'lat-pulldown', 'walking-lunge', 'dead-bug'] },
+  { id: 'w-home',  name: 'Home, No Gear',  items: ['push-up', 'bodyweight-squat', 'reverse-snow-angel', 'glute-bridge', 'pike-push-up', 'plank'] },
+  { id: 'w-pls',   name: 'Squat Day',       items: ['squat', ['leg-press', 'highrep'], 'leg-curl', 'hanging-leg-raise'] },
+  { id: 'w-plb',   name: 'Bench Day',       items: ['bench-press', 'close-grip-bench-press', 'barbell-row', 'tricep-pushdown', 'face-pull'] },
+  { id: 'w-pld',   name: 'Deadlift Day',    items: ['deadlift', ['romanian-deadlift', 'highrep'], 'lat-pulldown', 'plank'] },
+  { id: 'w-bbc',   name: 'Chest + Triceps', items: [['bench-press', 'highrep'], ['incline-dumbbell-press', 'highrep'], 'cable-fly', 'tricep-pushdown', 'overhead-tricep-extension'] },
+  { id: 'w-bbb',   name: 'Back + Biceps',   items: ['lat-pulldown', ['barbell-row', 'highrep'], 'seated-row', 'bicep-curl', 'hammer-curl'] },
+  { id: 'w-bbl',   name: 'Leg Day',         items: [['squat', 'highrep'], ['leg-press', 'highrep'], 'leg-extension', 'leg-curl', 'standing-calf-raise'] },
+  { id: 'w-bbs',   name: 'Shoulders + Abs', items: ['seated-dumbbell-press', 'lateral-raise', 'rear-delt-fly', 'cable-crunch', 'hanging-leg-raise'] },
+  { id: 'w-cap',   name: 'Push + Legs',     items: ['push-up', 'dip', 'pike-push-up', 'bodyweight-squat', 'forward-lunge'] },
+  { id: 'w-cau',   name: 'Pull + Core',     items: ['pull-up', 'chin-up', 'inverted-row', 'hanging-leg-raise', 'plank'] },
+  { id: 'w-mob',   name: 'Mobility',       items: ['worlds-greatest-stretch', 'cat-cow-stretch', 'kneeling-hip-flexor-stretch', 'hamstring-stretch', 'childs-pose', 'bird-dog'] },
+];
+// A split is a folder of workouts, with the workout of each day from Monday to Sunday (0 = rest, 1 = first workout...).
+export const STARTER_SPLITS = [
+  { id: 'r-ppl',  name: 'Push Pull Legs',   workouts: ['w-push', 'w-pull', 'w-legs'], days: [1, 0, 2, 0, 3, 0, 0] },
+  { id: 'r-ul',   name: 'Upper / Lower',    workouts: ['w-upper', 'w-lower'],         days: [1, 2, 0, 1, 2, 0, 0] },
+  { id: 'r-full', name: 'Full Body',        workouts: ['w-fulla', 'w-fullb'],         days: [1, 0, 2, 0, 1, 0, 0] },
+  { id: 'r-pl',   name: 'Powerlifting',     workouts: ['w-pls', 'w-plb', 'w-pld'],    days: [1, 0, 2, 0, 3, 0, 0] },
+  { id: 'r-bb',   name: 'Bodybuilding',     workouts: ['w-bbc', 'w-bbb', 'w-bbl', 'w-bbs'], days: [1, 2, 0, 3, 4, 0, 0] },
+  { id: 'r-cali', name: 'Calisthenics',     workouts: ['w-cap', 'w-cau'],             days: [1, 2, 0, 1, 2, 0, 0] },
+  { id: 'r-home', name: 'Home, No Gear',    workouts: ['w-home'],                     days: [1, 0, 1, 0, 1, 0, 0] },
+  { id: 'r-run',  name: 'Running',          workouts: ['w-run', 'w-cardio'],          days: [0, 1, 0, 0, 0, 2, 0] },
+  { id: 'r-mob',  name: 'Mobility',         workouts: ['w-mob'],                      days: [0, 0, 0, 1, 0, 0, 1] },
+];
+export const STARTER_PLAN = ['r-ppl', 'r-run']; // splits followed on the first day
+
+// Goals on the first launch, and the split suggested for 1 to 6 days a week.
+// type: lift | body | cardio | stretch. Two goals of different types share the days.
+// runs: adds running, from this number of days. half: running takes half of the days instead of a third.
+const SPLIT_FOR = { strength: ['r-full', 'r-full', 'r-full', 'r-ul', 'r-ppl', 'r-ppl'] };
+export const GOALS = {
+  strength:     { name: 'Strength',     icon: 'weight', type: 'lift', splits: SPLIT_FOR.strength },
+  bodybuilding: { name: 'Bodybuilding', icon: 'arm',    type: 'lift', splits: ['r-full', 'r-full', 'r-ppl', 'r-bb', 'r-bb', 'r-bb'], highrep: true },
+  powerlifting: { name: 'Powerlifting', icon: 'trophy', type: 'lift', splits: ['r-full', 'r-full', 'r-pl', 'r-pl', 'r-pl', 'r-pl'], first: true },
+  calisthenics: { name: 'Calisthenics', icon: 'ring',   type: 'body', splits: ['r-cali'] },
+  cardio:       { name: 'Cardio',       icon: 'run',    type: 'cardio', splits: ['r-run'] },
+  flexibility:  { name: 'Flexibility',  icon: 'body',   type: 'stretch', splits: ['r-mob'] },
+  weight:       { name: 'Lose weight',  icon: 'flame',  type: 'lift', splits: SPLIT_FOR.strength, runs: 2, half: true },
+  fitness:      { name: 'Stay fit',     icon: 'shield', type: 'lift', splits: SPLIT_FOR.strength, runs: 3 },
+};
+export const MAX_GOALS = 2;
+
+// Experience: changes the number of sets and the first weights (TUNING.start).
+export const EXPERIENCE = {
+  noob:   { name: 'Noob',   text: 'New to this',    sets: -1 },
+  pro:    { name: 'Pro',    text: 'Trains often',   sets: 0 },
+  hacker: { name: 'Hacker', text: 'Years of it',    sets: 1, firstOnly: 2 }, // one more set on the first 2 exercises
+};
+// Equipment. A full gym includes the two others. Nothing selected = body weight only.
+export const GEAR = {
+  gym:       { name: 'Full gym',           text: 'Barbells, machines, cables', icon: 'gym' },
+  dumbbells: { name: 'Dumbbells',          text: 'At home or anywhere',        icon: 'weight' },
+  bars:      { name: 'Calisthenics park',  text: 'Pull-up and dip bars',       icon: 'bars' },
+};
+// Exercises that need a pull-up or dip bar. The rest follows the equipment column of the exercise table.
+export const NEEDS_BARS = ['pull-up', 'weighted-pull-up', 'chin-up', 'weighted-chin-up', 'neutral-grip-pull-up', 'dip', 'chest-dip', 'weighted-dip', 'hanging-leg-raise', 'inverted-row', 'towel-pull-up'];
+// Without the right equipment, an exercise becomes the first one of its list that is possible and not in the workout yet.
+export const INSTEAD = {
+  'bench-press': ['dumbbell-bench-press', 'push-up', 'wide-push-up'], 'close-grip-bench-press': ['dumbbell-skull-crusher', 'dip', 'diamond-push-up'], 'incline-dumbbell-press': ['decline-push-up', 'push-up'],
+  'cable-fly': ['dumbbell-fly', 'wide-push-up'], 'overhead-press': ['standing-dumbbell-press', 'pike-push-up'], 'seated-dumbbell-press': ['pike-push-up'], 'lateral-raise': ['prone-t-raise'],
+  'rear-delt-fly': ['prone-t-raise', 'prone-y-raise'], 'face-pull': ['rear-delt-fly', 'prone-y-raise'], 'barbell-row': ['dumbbell-bent-over-row', 'inverted-row', 'reverse-snow-angel'],
+  'seated-row': ['one-arm-dumbbell-row', 'inverted-row', 'doorway-row'], 'lat-pulldown': ['pull-up', 'one-arm-dumbbell-row', 'dumbbell-bent-over-row', 'towel-row'],
+  'pull-up': ['dumbbell-bent-over-row', 'towel-row'], 'inverted-row': ['one-arm-dumbbell-row', 'reverse-snow-angel'], 'chin-up': ['bicep-curl', 'doorway-row'],
+  'bicep-curl': ['chin-up', 'doorway-row', 'superman'], 'hammer-curl': ['commando-pull-up', 'superman', 'prone-y-raise'], 'tricep-pushdown': ['dumbbell-overhead-tricep-extension', 'dip', 'diamond-push-up', 'bench-dip'],
+  'overhead-tricep-extension': ['tricep-kickback', 'bench-dip', 'diamond-push-up'], dip: ['dumbbell-skull-crusher', 'diamond-push-up'], squat: ['goblet-squat', 'bodyweight-squat'], deadlift: ['dumbbell-sumo-deadlift', 'single-leg-glute-bridge'],
+  'romanian-deadlift': ['dumbbell-romanian-deadlift', 'lying-hamstring-walkout'], 'hip-thrust': ['dumbbell-hip-thrust', 'single-leg-glute-bridge'], 'leg-press': ['bulgarian-split-squat', 'forward-lunge'],
+  'leg-curl': ['lying-hamstring-walkout', 'glute-bridge'], 'leg-extension': ['step-up', 'wall-sit'], 'standing-calf-raise': ['single-leg-calf-raise'], 'bulgarian-split-squat': ['lateral-lunge'], 'walking-lunge': ['forward-lunge'],
+  'cable-crunch': ['crunch'], 'hanging-leg-raise': ['lying-leg-raise'],
+};
+// Easier versions for a Noob.
+export const EASIER = { 'pull-up': ['assisted-pull-up', 'negative-pull-up'], 'chin-up': ['assisted-chin-up', 'scapular-pull-up'], dip: ['assisted-dip', 'bench-dip'] };

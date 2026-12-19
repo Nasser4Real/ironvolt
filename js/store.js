@@ -1,0 +1,202 @@
+// Saves everything on the phone (IndexedDB) and handles backup files.
+import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, NEEDS_BARS, INSTEAD, EASIER } from './config.js';
+import { dayKey, spread } from './engine.js';
+
+const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
+export const DATA_VERSION = 3;
+
+const starterSplit = ({ id, name, workouts, days }) => ({ id, name, workouts: [...workouts], days: days.map((n) => workouts[n - 1] || null) });
+
+export function freshData(engine) {
+  return {
+    v: DATA_VERSION, onboarded: false,
+    profile: { name: '', sex: 'm', goals: [], days: null, experience: null, gear: null },
+    settings: { unit: 'kg', bodyweight: null, sound: true, steps: {}, lab: false, theme: null },
+    workouts: STARTER_WORKOUTS.map((w) => ({
+      id: w.id, name: w.name,
+      items: w.items.map((i) => {
+        const [ex, scheme, sets] = Array.isArray(i) ? i : [i];
+        return { ex, scheme: scheme || engine.getEx(ex).scheme, sets: sets || null };
+      }),
+    })),
+    routines: STARTER_SPLITS.map(starterSplit), // the splits: { id, name, workouts: [ids], days: [id or null, 7 times] }
+    plan: [...STARTER_PLAN],                    // ids of the splits followed now
+    sessions: [], goals: [], pauses: [], friends: [], custom: [], tuning: {},
+    active: null, sessionsAtBackup: 0,
+  };
+}
+
+// The splits and days suggested for these goals: [{ split, days: [0 = rest, 1 = first workout..., 7 times] }]
+export function suggestPlan(goals, total) {
+  const list = goals.map((id) => GOALS[id]).filter(Boolean), part = (type, share) => ({ type, share, n: 0, at: [] });
+  const lifts = list.filter((g) => g.type === 'lift'), parts = [];
+  for (const g of list) {
+    if (!parts.some((p) => p.type === g.type)) parts.push(part(g.type, ['lift', 'body'].includes(g.type) ? 2 : 1));
+    if (g.runs && total >= g.runs && !parts.some((p) => p.type === 'cardio')) parts.push(part('cardio', g.half ? 2 : 1));
+  }
+  parts.length = Math.min(parts.length, total);
+  // Every part gets a day, then the others go to the part that is furthest from its share.
+  const sum = parts.reduce((a, p) => a + p.share, 0);
+  parts.forEach((p) => { p.n = 1; });
+  for (let i = parts.length; i < total; i++) parts.reduce((a, p) => (p.share * total / sum - p.n > a.share * total / sum - a.n + 1e-9 ? p : a)).n++;
+  // The biggest part gets the best days. The others take the free days with the most rest around them.
+  const busy = new Set(), gaps = (day) => [1, -1].map((dir) => { for (let k = 1; k < 7; k++) if (busy.has((day + dir * k + 7) % 7)) return k; return 7; });
+  [...parts].sort((a, b) => b.n - a.n).forEach((p, i) => {
+    const take = (day) => { p.at.push(day); busy.add(day); };
+    if (!i) spread(p.n).forEach(take);
+    else for (let k = 0; k < p.n; k++) {
+      const score = (day) => { const g = gaps(day); return Math.min(...g) * 10 + g[0] + g[1]; };
+      take([0, 1, 2, 3, 4, 5, 6].filter((x) => !busy.has(x)).reduce((a, b) => (score(b) > score(a) ? b : a)));
+    }
+    p.at.sort((a, b) => a - b);
+  });
+  return parts.map((p) => {
+    const g = p.type === 'lift' ? lifts.find((x) => x.first) || lifts.find((x) => !x.highrep) || lifts[0] : Object.values(GOALS).find((x) => x.type === p.type);
+    const split = g.splits[Math.min(g.splits.length, p.at.length) - 1], size = STARTER_SPLITS.find((s) => s.id === split).workouts.length, days = Array(7).fill(0);
+    p.at.forEach((day, i) => { days[day] = i % size + 1; });
+    return { split, days, highrep: p.type === 'lift' && lifts.every((x) => x.highrep) };
+  });
+}
+// Can this exercise be done with this equipment? gear: list of keys of GEAR.
+export function canDo(e, gear) {
+  if (gear.includes('gym')) return true;
+  if (NEEDS_BARS.includes(e.id) || e.equipment === 'Pull-up Bar') return gear.includes('bars');
+  if (e.equipment === 'Dumbbell') return gear.includes('dumbbells');
+  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball'].includes(e.equipment);
+}
+// Changes the ready-made workouts to fit the equipment and the experience.
+function fitWorkouts(workouts, engine, { gear, experience }) {
+  const x = EXPERIENCE[experience];
+  for (const w of workouts) {
+    const items = [];
+    w.items.forEach((i, at) => {
+      const free = (id) => engine.getEx(id) && canDo(engine.getEx(id), gear) && !items.some((y) => y.ex === id) && !w.items.some((y, k) => k > at && y.ex === id && canDo(engine.getEx(id), gear));
+      const easy = (id) => (experience === 'noob' && EASIER[id]?.find(free)) || id;
+      const ex = canDo(engine.getEx(i.ex), gear) ? easy(i.ex) : [i.ex, ...(INSTEAD[i.ex] || [])].filter(free).map(easy).find(free);
+      if (!ex) return;
+      const e = engine.getEx(ex), keep = ex === i.ex || engine.T.schemes[i.scheme].fits.includes(e.type) && i.scheme === 'highrep';
+      items.push({ ...i, ex, scheme: keep ? i.scheme : e.scheme });
+    });
+    items.forEach((i, at) => {
+      const s = engine.T.schemes[i.scheme];
+      if (x?.sets && s.unit === 'reps' && !(at >= x.firstOnly)) i.sets = Math.max(2, (i.sets || s.sets) + x.sets);
+    });
+    w.items = items;
+  }
+}
+// Gives a new user the ready-made splits, with the suggested ones planned on the right days.
+// me: { gear, experience }
+export function applyPlan(data, goals, total, engine, me = {}) {
+  const fresh = freshData(engine), plan = suggestPlan(goals, total);
+  data.workouts = fresh.workouts; data.routines = fresh.routines; data.plan = plan.map((p) => p.split);
+  data.profile.goals = [...goals]; data.profile.days = total;
+  data.profile.gear = [...(me.gear || ['gym'])]; data.profile.experience = me.experience || null;
+  fitWorkouts(data.workouts, engine, data.profile);
+  for (const p of plan) {
+    const s = data.routines.find((r) => r.id === p.split);
+    s.days = p.days.map((n) => s.workouts[n - 1] || null);
+    if (p.highrep) data.workouts.filter((w) => s.workouts.includes(w.id)).forEach((w) => w.items.forEach((i) => { if (i.scheme === 'heavy') i.scheme = 'highrep'; }));
+  }
+  return data;
+}
+
+// Version 3 added these.
+const NEW_IN_3 = { splits: ['r-pl', 'r-bb', 'r-cali'], workouts: ['w-pls', 'w-plb', 'w-pld', 'w-bbc', 'w-bbb', 'w-bbl', 'w-bbs', 'w-cap', 'w-cau'] };
+export function migrate(d, engine) {
+  if (d.v < 2) d = toVersion2(d, engine);
+  if (!(d.v < 3)) return d;
+  const base = freshData(engine), missing = (ids, list, have) => list.filter((x) => ids.includes(x.id) && !have.some((y) => y.id === x.id));
+  return { ...d, v: 3, workouts: [...d.workouts, ...missing(NEW_IN_3.workouts, base.workouts, d.workouts)], routines: [...d.routines, ...missing(NEW_IN_3.splits, base.routines, d.routines)] };
+}
+// Version 1 had one list of workouts per week, without days.
+const OLD_STARTERS = {
+  'r-ppl': 'Push Pull Legs + Cardio: w-push,w-pull,w-cardio,w-legs', 'r-full': 'Full Body: w-fulla,w-fullb,w-cardio',
+  'r-ul': 'Upper / Lower: w-upper,w-lower,w-upper,w-lower', 'r-home': 'Home, No Gear: w-home,w-mob,w-home',
+};
+function toVersion2(d, engine) {
+  const base = freshData(engine), { activeRoutine, ...rest } = d;
+  const out = { ...rest, v: 2, workouts: [...d.workouts, ...base.workouts.filter((w) => w.id === 'w-run' && !d.workouts.some((x) => x.id === w.id))] };
+  const known = (id) => out.workouts.some((w) => w.id === id);
+  const kept = d.routines.filter((r) => `${r.name}: ${r.workouts.join()}` !== OLD_STARTERS[r.id]).map((r) => {
+    const list = r.workouts.filter(known), days = Array(7).fill(null);
+    spread(list.length).forEach((day, i) => { days[day] = list[i]; });
+    return { id: r.id, name: r.name, workouts: [...new Set(list)], days };
+  });
+  const added = base.routines.filter((r) => !NEW_IN_3.splits.includes(r.id) && !kept.some((k) => k.id === r.id)).map((r) => ({ ...r, workouts: r.workouts.filter(known), days: r.days.map((id) => (known(id) ? id : null)) }));
+  out.routines = [...kept, ...added];
+  out.plan = out.routines.some((r) => r.id === activeRoutine) ? [activeRoutine] : [];
+  if (activeRoutine === 'r-ppl' && added.some((r) => r.id === 'r-ppl')) out.plan.push('r-run'); // its cardio day is now a split of its own
+  if (out.active?.slot != null) out.active.due = dayKey(out.active.start);
+  return out;
+}
+
+let db;
+function open() {
+  return (db ||= new Promise((res, rej) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+}
+async function tx(mode, fn) {
+  const d = await open();
+  return new Promise((res, rej) => {
+    const t = d.transaction(STORE, mode);
+    const req = fn(t.objectStore(STORE));
+    t.oncomplete = () => res(req.result);
+    t.onerror = t.onabort = () => rej(t.error);
+  });
+}
+export const load = () => tx('readonly', (s) => s.get(KEY));
+
+// Writes run one after the other so an older save can never land after a newer one.
+let queue = Promise.resolve();
+export function save(data) {
+  const copy = JSON.parse(JSON.stringify(data));
+  const job = queue.then(() => tx('readwrite', (s) => s.put(copy, KEY)));
+  queue = job.catch(() => {});
+  return job;
+}
+
+export async function protectStorage() {
+  try {
+    if (await navigator.storage?.persisted?.()) return true;
+    return (await navigator.storage?.persist?.()) || false;
+  } catch { return false; }
+}
+
+// Checks a backup before it replaces anything. Throws a readable message if it is not usable.
+export function readBackup(text, engine) {
+  let d;
+  try { d = JSON.parse(text); } catch { throw new Error('This file is not a backup.'); }
+  if (d?.app !== 'ironvolt' || !d.data) throw new Error('This file is not a backup of this app.');
+  d = d.data;
+  if (!(d.v <= DATA_VERSION)) throw new Error('This backup comes from a newer version of the app.');
+  const base = freshData(engine);
+  for (const k of ['sessions', 'workouts', 'routines', 'goals', 'pauses', 'friends', 'custom']) {
+    if (d[k] === undefined) d[k] = k === 'routines' && d.v < 2 ? [] : base[k];
+    if (!Array.isArray(d[k])) throw new Error('This backup is damaged.');
+  }
+  if (d.sessions.some((s) => !s.id || !Number.isFinite(s.end) || !Array.isArray(s.items) || s.items.some((i) => !Array.isArray(i.sets)))) {
+    throw new Error('This backup is damaged.');
+  }
+  try { d = migrate(d, engine); } catch { throw new Error('This backup is damaged.'); }
+  if (!Array.isArray(d.plan) || d.routines.some((r) => !Array.isArray(r.workouts) || !Array.isArray(r.days))) throw new Error('This backup is damaged.');
+  return { ...base, ...d, settings: { ...base.settings, ...d.settings }, profile: { ...base.profile, ...d.profile } };
+}
+
+export async function exportBackup(data) {
+  const body = JSON.stringify({ app: 'ironvolt', exported: new Date().toISOString(), data });
+  const name = `ironvolt-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const file = new File([body], name, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+    await navigator.share({ files: [file], title: name }); // throws if cancelled
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
