@@ -18,9 +18,11 @@ for i,n in (('squatzilla','squatzilla'),('squatzilla-roar','squatzilla-roar')):
     Image.fromarray(o).save(O+n+'.webp',lossless=True,exact=False)
     ys,xs=np.where(o[...,3]>0); print(n,'box',xs.min(),ys.min(),xs.max(),ys.max())
 # Drawings with pixels of several sizes: kept large (1000 x 1000). The shade file is the body without its glow.
-for n in ('rustking',):
+# The number: how far the war cry moves up, so that both poses stand on the same ground.
+for n,up in (('rustking',0),('benchkong',20)):
     for f in (n,n+'-roar'):
         im=Image.open(D+f+'.webp').convert('RGBA').resize((1000,1000),Image.BOX); a=np.asarray(im).copy(); a[a[...,3]<6]=0
+        if f!=n and up: a=np.roll(a,-up,0)
         Image.fromarray(a).save(O+f+'.webp',quality=90,alpha_quality=95,method=6)
         ys,xs=np.where(a[...,3]>200); print(f,'box',xs.min(),ys.min(),xs.max(),ys.max())
         if f!=n: continue

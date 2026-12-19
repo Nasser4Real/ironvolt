@@ -19,6 +19,7 @@ export const SECTIONS = [
   { title: 'Animations', note: 'Tap the screen to skip one.', rows: [
     ['bossintro:squat', 'Boss entrance: Squatzilla', 'Squat. The gym slides away, a shadow, then the roar'],
     ['bossintro:deadlift', 'Boss entrance: Rust King', 'Deadlift. Chains, sparks and a war cry'],
+    ['bossintro:bench', 'Boss entrance: Bench Kong', 'Bench press. He drums on his chest'],
     ['scene:all', 'Play all 6 in a row', 'Every cutscene, one after the other'],
     ['scene:level', 'Level up', 'A barbell is loaded, then lifted'],
     ['scene:skill', 'Skill unlocked', 'A padlock bursts open'],

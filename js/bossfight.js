@@ -6,13 +6,18 @@ import { stage } from './sfx.js';
 // One entry per boss. Places are counted on a 256 x 256 grid, whatever the size of the picture.
 // img: calm pose, and `-roar` for the war cry. feet: ground line. mid: centre. top: highest point, the title stays above it.
 // shadow: half the width of the round shadow. fine: large drawing without a regular pixel grid, with its own `-shade` silhouette.
-// fires: places that glow and throw sparks. paint: colours of the title, top to bottom. sound: see VOICES.
+// fires: places that glow and throw sparks. fists: where the hands hit the chest in the war cry. eyes: places that glow, calm then war cry.
+// mouth: where the lines of the roar start. paint: colours of the title, top to bottom. sound: see VOICES.
 export const FIGHTERS = {
   squat: { name: 'SQUATZILLA', line: 'SQUATZILLA BLOCKS THE WAY!', img: 'squatzilla', feet: 214, mid: 125, top: 42, shadow: 86, sound: 'beast',
     paint: ['#fff6c2', '#ffe27a', '#ffc93d', '#ff9a4a', '#ff6b7d', '#ff3d8b', '#d42a86'] },
   deadlift: { name: 'RUST KING', line: 'RUST KING GRABS HIS CHAINS!', img: 'rustking', feet: 233, mid: 127, top: 4, shadow: 116, sound: 'king', fine: true, fires: [[42, 222], [212, 222]],
     paint: ['#fff4d0', '#ffe08c', '#ffc04f', '#ff9430', '#e8662a', '#c24a22', '#93341c'] },
+  bench: { name: 'BENCH KONG', line: 'BENCH KONG BEATS HIS CHEST!', img: 'benchkong', feet: 234, mid: 130, top: 11, shadow: 112, sound: 'kong', fine: true, mouth: [121, 66],
+    fists: [[101, 101], [142, 101]], eyes: [[[82, 64], [97, 63]], [[114, 39], [128, 39]]],
+    paint: ['#fffbe0', '#ffe98a', '#ffcf3f', '#ffa02e', '#f2553a', '#cf2b2f', '#8f1626'] },
 };
+const BEAT = 130; // ms between two hits on the chest
 // The sounds that change from one boss to the other.
 const VOICES = {
   beast: {
@@ -24,6 +29,12 @@ const VOICES = {
     flash: (play) => { play('impact'); play('zap', 0.05, 0.3, 0.8); },
     cry: (play, len, big) => { play('roar', 0, len, big ? 1.1 : 0.85, 'king'); play('chain', 0, big ? 0.5 : 0.25, 0.8); if (big) { play('clang', 0, 1.1); play('stomp', 0, 0.9); play('zap', 0.12, 1.05, 1); } },
     idle: (play) => { play('breath'); play('chain', 0.5, 0.35, 0.35); play('zap', 1.2, 0.16, 0.3); },
+  },
+  kong: { // he walks on his fists, lands on both, and drums on his chest
+    enter: (play, len) => { play('menace', 0, len); play('stomp', 0.2, 0.4); play('stomp', 0.5, 0.55); }, land: (play) => { play('stomp', 0, 1); play('stomp', 0.13, 0.5); },
+    flash: (play) => { play('impact'); play('hoot', 0.02, 0.17, 0.9); },
+    cry: (play, len, big) => { play('roar', 0, len, big ? 1.5 : 1.15, 'kong', BEAT / 1000); for (let i = 0; i < (big ? 10 : 4); i++) play('drum', i * BEAT / 1000, big ? 1.7 : 1.4, i % 2 ? 0.45 : -0.45); if (big) play('stomp', 0, 0.9); },
+    idle: (play) => { play('breath'); play('hoot', 1.5, 0.16, 0.3); play('hoot', 1.75, 0.22, 0.4); },
   },
 };
 
@@ -143,10 +154,11 @@ export async function bossIntro(id, opt = {}) {
     dpr = Math.min(3, devicePixelRatio || 1); w = el.clientWidth; h = el.clientHeight;
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     const wide = Math.min(w, h * 0.62);                        // the stage keeps phone proportions on a wide screen
-    // Size of one sprite pixel: a whole number of screen pixels, except for the fine drawings.
-    const px = who.fine ? wide * 1.02 / 256 : Math.max(1, Math.floor(wide * 0.95 / 196 * dpr)) / dpr;
     const ground = Math.round(h * 0.6), near = wide / 1000;
     const cell = Math.max(2, Math.floor((wide - 24) / (who.name.length * 6 - 1)));
+    // Size of one sprite pixel: a whole number of screen pixels, except for the fine drawings.
+    const px = who.fine ? Math.min(wide * 1.02 / 256, (ground - 68 - 7 * cell) / (who.feet - who.top)) : // on a short screen: leave room for the title
+       Math.max(1, Math.floor(wide * 0.95 / 196 * dpr)) / dpr;
     m = { wide, px, ground, near, far: Math.max(w / 1900, near * 0.62), cell, titleY: Math.max(58, ground - (who.feet - who.top) * px - 7 * cell - 34) };
     const q = 3, horizon = Math.round((ground - (FLOOR.feet - FLOOR.back) * near) / q);
     back = { q, cv: sky(Math.ceil(w / q), Math.ceil(h / q), horizon, Math.round(wide / q * 0.4)) };
@@ -225,7 +237,8 @@ export async function bossIntro(id, opt = {}) {
         let size = 1;
         if (t >= T.roar1 && t < T.roar1 + 260) size = 1 + 0.16 * Math.sin((t - T.roar1) / 260 * Math.PI);
         if (big) size = 1 + 0.12 * out((t - T.roar2) / 160) * (1 - inout((t - T.calm2 + 350) / 350));
-        const s = m.px * size, shiver = roaring ? (beat % 2 ? 1 : -1) : 0;
+        const s = m.px * size, hit = roaring && who.fists ? Math.floor((t - (big ? T.roar2 : T.roar1)) / BEAT) : -1; // which blow on the chest
+        const shiver = hit >= 0 ? (hit % 2 ? 2.2 : -2.2) : roaring ? (beat % 2 ? 1 : -1) : 0;
         // Round black shadow on the floor, in the same big pixels.
         c.fillStyle = 'rgba(4,2,10,.62)';
         const rx = who.shadow, ry = 12;
@@ -240,6 +253,8 @@ export async function bossIntro(id, opt = {}) {
         } else if (t < T.roar1) { body(calm); body(white, 1 - clamp((t - T.flash) / (T.roar1 - T.flash))); }
         else body(roaring ? loud : calm);
         if (who.fires && t >= T.flash) fires(t, s, roaring);
+        if (who.eyes && t >= T.flash) eyes(t, s, shiver, lift, roaring);
+        if (hit >= 0) fists((t - (big ? T.roar2 : T.roar1)) / BEAT, s, shiver);
       }
       for (const d of dust) { d.t += dt; d.x += d.vx * dt * (1 - d.t / 700); d.y += d.vy * dt; }
       while (dust.length && dust[0].t > 600) dust.shift();
@@ -267,9 +282,30 @@ export async function bossIntro(id, opt = {}) {
       });
       c.restore();
     }
+    // Eyes that glow, slowly when he waits.
+    function eyes(t, s, lean, lift, hot) {
+      c.save(); c.globalCompositeOperation = 'lighter';
+      for (const [ex, ey] of who.eyes[hot ? 1 : 0]) {
+        const x = w / 2 + (ex - who.mid + lean) * s, y = m.ground + (ey - who.feet - lift) * s, r = (hot ? 11 : 10) * s, a = hot ? 0.6 : 0.35 + 0.3 * Math.sin(t / 420);
+        const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(255,140,40,${a})`); g.addColorStop(1, 'rgba(255,60,0,0)');
+        c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2);
+      }
+      c.restore();
+    }
+    // Each blow on the chest: a burst of big pixels and a ring that grows. The last three blows stay visible.
+    function fists(n, s, lean) {
+      for (let b = Math.max(0, Math.floor(n) - 2); b <= n; b++) {
+        const [fx, fy] = who.fists[b % 2], p = (n - b) / 3, q = 2 * s, x = w / 2 + (fx - who.mid + lean) * s, y = m.ground + (fy - who.feet) * s;
+        const dot = (a, r, z) => c.fillRect(Math.round((x + Math.cos(a) * r) / q) * q, Math.round((y + Math.sin(a) * r * 0.9) / q) * q, q * z, q * z);
+        c.fillStyle = `rgba(255,236,150,${0.95 * (1 - p)})`;
+        for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + b, len = 3 + (i % 3) * 2; for (let k = 0; k < len; k++) dot(a, (16 + p * 62) * s + k * q, k < 2 && p < 0.4 ? 2 : 1); }
+        c.fillStyle = `rgba(255,176,60,${0.7 * (1 - p)})`;
+        for (let i = 0; i < 56; i++) dot(i / 56 * Math.PI * 2, (12 + p * 95) * s, 1);
+      }
+    }
     // Lines of sound around the head, during the big roar.
     function rays(t) {
-      const p = (t - T.roar2) / (T.calm2 - T.roar2), cx = w / 2 - 35 * m.px, cy = m.ground - (who.feet - who.top - 42) * m.px, g = m.px * 2;
+      const p = (t - T.roar2) / (T.calm2 - T.roar2), [mx, my] = who.mouth || [who.mid - 35, who.top + 42], cx = w / 2 + (mx - who.mid) * m.px, cy = m.ground - (who.feet - my) * m.px, g = m.px * 2;
       c.fillStyle = `rgba(255,244,214,${0.85 * (1 - p)})`;
       for (let i = 0; i < 24; i++) {
         const a = Math.PI * 0.92 + i / 23 * Math.PI * 1.16 + (i % 3) * 0.03, go = ((t / 420 + i * 0.37) % 1), r0 = 70 * m.px + go * h * 0.5, len = 10 + (i % 4) * 5;

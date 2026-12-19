@@ -28,10 +28,15 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 - `js/cutscene.js`, `js/art.js`: animations and icons
 - `js/bossfight.js`: the entrance of a boss. Its pictures are in `img/boss`, cut from the drawings in `art/source` by `art/build.py`. Its sounds: `js/sfx.js`
 - `sw.js`: offline use. Add new files to its list.
+- `art/source` stays on the Mac (see `.gitignore`)
 
 ## Test
 
     /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
+
+## Online
+
+GitHub Pages shows the `main` branch at https://nasser4real.github.io/ironvolt/. Each push updates it.
 
 ## Run on this Mac
 

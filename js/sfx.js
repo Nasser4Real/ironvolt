@@ -17,6 +17,7 @@ function materials(ctx) {
 const THROATS = {
   beast: { pitch: [62, 128, 104, 44], flutter: [19, 34, 15, 0.45], mouth: [[[320, 820, 700, 300], 4, 1.5], [[800, 1650, 1350, 700], 6, 1.2], [[2300, 3100, 3100, 2000], 5, 0.55]], air: 0.55, scream: [360, 760, 640, 260], shriek: 0.3 },
   king: { pitch: [98, 205, 182, 84], flutter: [52, 68, 40, 0.24], mouth: [[[480, 760, 730, 450], 5, 1.8], [[950, 1220, 1150, 820], 7, 1.6], [[2500, 2900, 2800, 2300], 6, 0.8]], air: 0.34, scream: [300, 615, 546, 250], shriek: 0.14 },
+  kong: { pitch: [84, 158, 120, 58], flutter: [26, 46, 22, 0.5], mouth: [[[300, 980, 720, 340], 4, 1.7], [[700, 1480, 1120, 760], 5, 1.4], [[2100, 2700, 2500, 1900], 5, 0.5]], air: 0.75, scream: [420, 930, 700, 300], shriek: 0.18 },
 };
 
 export function stage(ctx, volume = 0.9) {
@@ -106,9 +107,11 @@ export function stage(ctx, volume = 0.9) {
       for (const k of [1, 1.34, 1.79, 2.41]) voice('square', t, 0.5, [[0, 392 * k]], way(t, [[0, 0.0001], [0.003, 0.05], [0.45, 0.0001]], { wet: 0.6 }));
     },
     // The roar: a rough throat, breath, a mouth that opens and closes, and a scream on top.
-    roar(at = 0, len = 1.4, power = 1, who = 'beast') {
+    // beat: seconds between two blows on the chest. Each blow cuts the voice for an instant, and leaves room for the drum.
+    roar(at = 0, len = 1.4, power = 1, who = 'beast', beat = 0) {
       const v = THROATS[who], path = (p, k = 1) => [[0, p[0] * k], [len * 0.2, p[1] * k], [len * 0.62, p[2] * k], [len, p[3] * k]];
-      const t = now(at), env = way(t, [[0, 0.0001], [0.05, 1.5 * power], [len * 0.6, 1.6 * power], [len, 0.0001]], { wet: 0.55 });
+      const t = now(at), cut = (to) => { if (!beat) return to; const g = ctx.createGain(); g.gain.setValueAtTime(1, t); for (let s = beat; s < len - 0.2; s += beat) { g.gain.setTargetAtTime(0.07, t + s - 0.02, 0.005); g.gain.setTargetAtTime(1, t + s + 0.036, 0.01); } g.connect(to); return g; };
+      const env = cut(way(t, [[0, 0.0001], [0.05, 1.5 * power], [len * 0.6, 1.6 * power], [len, 0.0001]], { wet: beat ? 0.3 : 0.55 }));
       const throat = ctx.createGain(); throat.gain.value = 0.55;
       const mouth = dirt(throat);
       for (const [f, q, loud] of v.mouth) {
@@ -120,8 +123,22 @@ export function stage(ctx, volume = 0.9) {
       voice('sawtooth', t, len, [[0, v.flutter[0]], [len * 0.2, v.flutter[1]], [len, v.flutter[2]]], flutter);
       for (const k of [1, 1.013, 0.5]) { const g = ctx.createGain(); g.gain.value = 0.5; g.connect(growl); voice('sawtooth', t, len, path(v.pitch, k), g); }
       const air = ctx.createGain(); air.gain.value = v.air; air.connect(growl); hiss(t, len, 'lowpass', [[0, 900], [len * 0.2, 4200], [len, 500]], 0.7, air);
-      const ring = ctx.createGain(), scream = way(t, [[0, 0.0001], [len * 0.16, v.shriek * power], [len * 0.55, v.shriek * 0.8 * power], [len * 0.9, 0.0001]], { wet: 0.8 }); ring.gain.value = 0; ring.connect(dirt(scream));
+      const ring = ctx.createGain(), scream = way(t, [[0, 0.0001], [len * 0.16, v.shriek * power], [len * 0.55, v.shriek * 0.8 * power], [len * 0.9, 0.0001]], { wet: 0.8 }); ring.gain.value = 0; ring.connect(dirt(cut(scream)));
       voice('sine', t, len, [[0, 170], [len, 120]], ring.gain); voice('sawtooth', t, len, path(v.scream), ring);
+    },
+    // A fist on a huge chest: a hollow knock with a slap on top.
+    drum(at = 0, power = 1, pan = 0) {
+      const t = now(at);
+      voice('sine', t, 0.24, [[0, 260], [0.05, 135], [0.22, 92]], way(t, [[0, 0.0001], [0.003, 0.7 * power], [0.22, 0.0001]], { pan: pan / 2, wet: 0.2 }));
+      voice('triangle', t, 0.16, [[0, 760], [0.04, 430], [0.15, 330]], dirt(way(t, [[0, 0.0001], [0.002, 0.42 * power], [0.14, 0.0001]], { pan, wet: 0.45 }), SOFT));
+      hiss(t, 0.06, 'bandpass', [[0, 1500], [0.05, 700]], 1.2, way(t, [[0, 0.0001], [0.001, 1.1 * power], [0.055, 0.0001]], { pan, wet: 0.3 }));
+    },
+    // A short "hoo" of an ape.
+    hoot(at = 0, len = 0.2, power = 1) {
+      const t = now(at), b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = 4; shape(b.frequency, t, [[0, 340], [len * 0.4, 620], [len, 360]]);
+      b.connect(way(t, [[0, 0.0001], [len * 0.25, 0.9 * power], [len, 0.0001]], { wet: 0.5 }));
+      for (const k of [1, 2.01]) voice('sawtooth', t, len, [[0, 150 * k], [len * 0.4, 290 * k], [len, 165 * k]], b);
+      hiss(t, len, 'bandpass', [[0, 500], [len * 0.4, 900], [len, 450]], 2, b);
     },
     // Heavy chains: many small links knocking together, left and right.
     chain(at = 0, len = 0.8, power = 1) {
