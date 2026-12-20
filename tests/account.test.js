@@ -1,5 +1,5 @@
 // The account, against a small copy of Firebase made here: no internet, no real account.
-import { createAccount, nickname, boardCard, merge, print as small, cut, same, FIREBASE } from '../js/account.js';
+import { createAccount, nickname, nameKey, boardCard, merge, print as small, cut, same, FIREBASE } from '../js/account.js';
 let pass = 0, bad = 0;
 const ok = (v, name, info) => { if (v) pass++; else { bad++; print('FAIL ' + name + (info === undefined ? '' : ' ' + JSON.stringify(info))); } };
 globalThis.AbortController ||= class { abort() {} };
@@ -25,14 +25,22 @@ ok(same(small(D([{ id: 'a', end: 1, items: [] }])), small(D([{ items: [], end: 1
 { const d = D([], { profile: { name: 'Zoé 💪 日本' } }); for (const n of [1, 7, 50, 1e6]) ok(JSON.parse(cut(d, n).join('')).profile.name === 'Zoé 💪 日本', 'cut in pieces of ' + n); ok(/^[\x00-\x7e]*$/.test(cut(d).join('')), 'plain letters only'); ok(!('active' in JSON.parse(cut(d).join(''))), 'the workout in progress is not copied'); }
 
 // ---- a small Firebase
-let open = true; // the rules of the leaderboard are in place. good: the same checks as goodCard in firestore.rules
-const good = (f) => { const d = +f.d?.integerValue, r = +f.r?.integerValue, l = +f.l?.integerValue, n = f.n?.stringValue; return Object.keys(f).sort().join() === 'd,l,n,r' && n.length >= 1 && n.length <= 16 && l >= 1 && l <= 200 && d * 864e5 >= Date.now() - 7776e5 && d * 864e5 <= Date.now() + 864e5 && r >= d * 1e6 && r <= d * 1e6 + 20000; };
+let people = 0, open = true; // the rules of the leaderboard are in place. good: the same checks as goodCard in firestore.rules
+const good = (f) => { const d = +f.d?.integerValue, r = +f.r?.integerValue, l = +f.l?.integerValue, n = f.n?.stringValue; return Object.keys(f).sort().join() === 'd,l,n,r' && /^[A-Za-z0-9][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*$/.test(n) && n.length <= 16 && l >= 1 && l <= 200 && d * 864e5 >= Date.now() - 7776e5 && d * 864e5 <= Date.now() + 864e5 && r >= d * 1e6 && r <= d * 1e6 + 20000; };
+const root = `projects/${FIREBASE.project}/databases/(default)/documents/`;
+const after = (writes) => { const m = new Map(docs); for (const w of writes) w.delete ? m.delete(w.delete) : m.set(w.update.name, { fields: w.update.fields }); return m; };
+function allowed(w, uid, m) { // the same as board and names in firestore.rules
+  const name = w.delete || w.update.name, id = name.split('/').at(-1), was = docs.get(name)?.fields, now = w.update?.fields;
+  const holds = (n) => m.get(root + 'names/' + nameKey(n))?.fields.u.stringValue === uid, uses = (key) => { const c = m.get(root + 'board/' + uid); return !!c && nameKey(c.fields.n.stringValue) === key; };
+  if (name.includes('/board/')) return id === uid && (w.delete ? !was || !holds(was.n.stringValue) : good(now) && holds(now.n.stringValue) && (!was || nameKey(was.n.stringValue) === nameKey(now.n.stringValue) || !holds(was.n.stringValue)));
+  return w.delete ? !!was && was.u.stringValue === uid && !uses(id) : !was && now.u.stringValue === uid && uses(id);
+}
 const mails = [], users = new Map(), docs = new Map(); let clockN = 0, online = true, calls = [], before = null, revoked = new Set();
 const bodyOf = (b) => ({ ok: true, status: 200, json: async () => clone(b) }), err = (status, message, word) => ({ ok: false, status, json: async () => ({ error: { code: status, message, status: word } }) });
 async function web(url, o) {
   calls.push(url.replace(/\?.*/, '').replace(/.*\/(accounts|v1)/, '$1')); if (!online) throw new Error('net');
   const key = url.includes('key=' + FIREBASE.key), b = o.body && o.body[0] === '{' ? JSON.parse(o.body) : o.body, login = (u) => bodyOf({ localId: u.uid, email: u.email, idToken: 'id:' + u.uid, refreshToken: 'r:' + u.uid, expiresIn: '3600' });
-  if (url.includes('accounts:signUp')) { if (users.has(b.email)) return err(400, 'EMAIL_EXISTS'); const u = { uid: 'u' + (users.size + 1), email: b.email, pw: b.password }; users.set(b.email, u); return key ? login(u) : err(400, 'KEY'); }
+  if (url.includes('accounts:signUp')) { if (users.has(b.email)) return err(400, 'EMAIL_EXISTS'); const u = { uid: 'u' + ++people, email: b.email, pw: b.password }; users.set(b.email, u); return key ? login(u) : err(400, 'KEY'); }
   if (url.includes('accounts:signIn')) { const u = users.get(b.email); if (!u || u.pw !== b.password) return err(400, 'INVALID_LOGIN_CREDENTIALS'); revoked.delete(u.uid); return login(u); }
   if (url.includes('accounts:sendOob')) { mails.push(b.requestType + ' ' + (b.email || b.idToken)); return bodyOf({ email: b.email }); }
   if (url.includes('accounts:lookup')) return bodyOf({ users: [...users.values()].filter((u) => 'id:' + u.uid === b.idToken).map((u) => ({ email: u.email, emailVerified: !!u.verified })) });
@@ -42,14 +50,14 @@ async function web(url, o) {
   if (url.endsWith(':batchGet')) { if (!b.documents.every(mine)) return err(403, 'no', 'PERMISSION_DENIED'); return bodyOf(b.documents.map((n) => (docs.has(n) ? { found: { name: n, ...docs.get(n) } } : { missing: n }))); }
   if (url.endsWith(':commit')) {
     if (before) { const f = before; before = null; await f(); }
-    for (const w of b.writes) { const n = w.update?.name || w.delete, c = w.currentDocument, d = docs.get(n); if (n.includes('/board/') ? !open || !n.endsWith('/board/' + uid) || (w.update && !good(w.update.fields)) : !mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); if (c?.exists === false && d) return err(409, 'Document already exists: x', 'ALREADY_EXISTS'); if (c?.updateTime && d?.updateTime !== c.updateTime) return err(400, 'the stored version does not match', 'FAILED_PRECONDITION'); if (w.update?.fields.text?.stringValue.length > 1048000) return err(400, 'too big', 'INVALID_ARGUMENT'); }
+    for (const w of b.writes) { const n = w.update?.name || w.delete, c = w.currentDocument, d = docs.get(n); if (/\/(board|names)\//.test(n) ? !open || !allowed(w, uid, after(b.writes)) : !mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); if (c?.exists === false && d) return err(409, 'Document already exists: x', 'ALREADY_EXISTS'); if (c?.updateTime && d?.updateTime !== c.updateTime) return err(400, 'the stored version does not match', 'FAILED_PRECONDITION'); if (w.update?.fields.text?.stringValue.length > 1048000) return err(400, 'too big', 'INVALID_ARGUMENT'); }
     clockN++; for (const w of b.writes) if (w.delete) docs.delete(w.delete); else docs.set(w.update.name, { fields: w.update.fields, updateTime: 't' + clockN });
     return bodyOf({});
   }
   const top = (w) => [...docs].filter(([k, v]) => k.includes('/board/') && (w || []).every(({ fieldFilter: { op, value } }) => { const r = +v.fields.r.integerValue, x = +value.integerValue; return op === 'LESS_THAN' ? r < x : op === 'GREATER_THAN' ? r > x : r >= x; })).map(([name, v]) => ({ name, ...v })), closed = () => !open || !uid;
   if (url.endsWith(':runQuery')) { const q = b.structuredQuery; if (closed()) return err(403, 'no', 'PERMISSION_DENIED'); const l = top(q.where.compositeFilter.filters).sort((x, y) => y.fields.r.integerValue - x.fields.r.integerValue).slice(0, q.limit); return bodyOf(l.length ? l.map((document) => ({ document })) : [{ readTime: 'now' }]); }
   if (url.endsWith(':runAggregationQuery')) { const w = b.structuredAggregationQuery.structuredQuery.where; return closed() ? err(403, 'no', 'PERMISSION_DENIED') : bodyOf([{ result: { aggregateFields: { n: { integerValue: String(top(w && [w]).length) } } } }]); }
-  const n = url.split('/v1/')[1]; if (!mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); return docs.has(n) ? bodyOf({ name: n, ...docs.get(n) }) : err(404, `Document "${n}" not found.`, 'NOT_FOUND');
+  const n = decodeURIComponent(url.split('/v1/')[1]); if (/\/(board|names)\//.test(n) ? closed() : !mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); return docs.has(n) ? bodyOf({ name: n, ...docs.get(n) }) : err(404, `Document "${n}" not found.`, 'NOT_FOUND');
 }
 function phone(data, answer = 'both') {
   const p = { data, saved: null, typing: false, test: false, asked: 0, v: 5 };
@@ -100,7 +108,7 @@ await O2.cloud.leave(); calls = []; O2.cloud.touch(); await O2.cloud.sync(); awa
 ok(await fails(() => O.cloud.remove('wrong-password')) === 'INVALID_LOGIN_CREDENTIALS' && O.cloud.on, 'deleting needs the password'); await O.cloud.sync(); await O.cloud.remove(PW); ok(!O.cloud.on && !users.has('other@test.test') && ![...docs.keys()].some((k) => k.includes('users/u2')) && O.data.sessions.length === 1, 'account and copy deleted, data stays');
 ok([...docs.keys()].some((k) => k.includes('users/u1')), 'the other account is untouched'); ok(await fails(() => A.cloud.forgot('')) === 'MISSING_EMAIL' && await fails(() => A.cloud.forgot(EM)) === '' && mails.at(-1) === 'PASSWORD_RESET ' + EM, 'password reset');
 // ---- leaderboard
-ok(nickname('  Zoé <b>💪 the   Great One!! ') === 'Zoé b the Great' && nickname('<>') === '' && nickname(null) === '', 'nicknames', nickname('  Zoé <b>💪 the   Great One!! '));
+ok(nickname('  Zoé <b>💪 the   Great One!! ') === 'Zoe b the Great' && nickname('<>') === '' && nickname(null) === '', 'nicknames', nickname('  Zoé <b>💪 the   Great One!! '));
 const monday = (ago = 0) => { const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - (t.getDay() + 6) % 7 - 7 * ago); return +t; };
 { const people = [];
   for (const [n, score] of [['Ana', 300], ['Bo', 900], ['Cy', 0]]) { const p = phone(D([s('s1')])); p.card = null; p.app.card = () => p.card; await p.cloud.create(n + '@test.test', PW); p.card = boardCard(n, 4, monday(), score); await p.cloud.sync(); people.push(p); }
@@ -117,4 +125,20 @@ const monday = (ago = 0) => { const t = new Date(); t.setHours(0, 0, 0, 0); t.se
   ok(await fails(() => phone(D()).cloud.board(monday())) === 'SIGN_IN', 'needs an account');
   open = false; ok(await fails(() => cy.cloud.board(monday())) === 'PERMISSION_DENIED', 'rules not in place yet'); cy.card = boardCard('Cy', 4, monday(), 50); cy.data.sessions.push(s('s2')); await cy.cloud.sync(); ok(cy.cloud.status.state === 'ok', 'and the copy still works'); await ana.cloud.remove(PW); ok(!ana.cloud.on, 'an account can still be deleted'); open = true;
   await bo.cloud.remove(PW); ok(![...docs.keys()].some((k) => k.includes('/board/') && k.endsWith(bo.uid || 'u-none')) && at(await cy.cloud.board(monday())) === 'Cy* 0', 'deleting the account removes the line', at(await cy.cloud.board(monday()))); await cy.cloud.sync(); ok(at(await cy.cloud.board(monday())) === 'Cy* 50', 'published once the rules are there'); }
+// ---- nicknames
+ok(nameKey('Iron_Max 9') === 'iron_max 9' && nickname(' Max  2 ') === 'Max 2' && nickname('MAX__') === 'MAX__' && nickname('..Max') === 'Max' && nickname('Zoé') === 'Zoe' && nickname('Мах') === '', 'clean nicknames', [nameKey('Iron_Max 9'), nickname('..Max')]);
+{ const names = () => [...docs.keys()].filter((k) => k.includes('/names/')).map((k) => k.split('/').at(-1)).sort().join(), make = async (mail) => { const p = phone(D([s('s1')])); p.name = null; p.app.card = (n = p.name) => (n ? boardCard(n, 4, monday(), 100) : null); await p.cloud.create(mail + '@test.test', PW); p.take = async (n) => { const e = await fails(() => p.cloud.rename(n)); if (!e) p.name = n; return e; }; return p; };
+  const start = names(), was = (l) => [...start.split(',').filter(Boolean), ...l].sort().join(), x = await make('x'), y = await make('y');
+  ok(await x.take('Iron Max') === '' && names() === was(['iron max']), 'a nickname is taken', names());
+  ok(await y.cloud.free('IRON MAX') === false && await x.cloud.free('Iron Max') && await y.cloud.free('Lea'), 'is it free?'); ok(await y.take('iron MAX') === 'TAKEN' && !y.name, 'the same name with other capitals is refused');
+  ok(await x.take('IRON Max') === '' && names() === was(['iron max']), 'changing only the capitals'); ok(await x.take('Rocky') === '' && names() === was(['rocky']), 'the old nickname is freed', names()); ok(await y.take('Iron Max') === '' && names() === was(['iron max', 'rocky']), 'and somebody else can take it', names());
+  const z = await make('z'); before = async () => { ok(await z.take('Lea') === '', 'z was first'); }; ok(await x.take('Lea') === 'TAKEN' && x.name === 'Rocky' && names() === was(['iron max', 'lea', 'rocky']), 'two people at the same moment: one gets it, the other keeps the old one', names());
+  calls = []; await x.cloud.sync(); ok(!calls.some((c) => c.includes('commit')), 'then nothing to send', calls);
+  const x2 = phone({ ...D(), onboarded: false }); x2.app.card = () => boardCard('Rocky', 6, monday(), 700); await x2.cloud.signIn('x@test.test', PW); ok(!x2.cloud.status.taken && (await y.cloud.board(monday())).rows.some((r) => r.n === 'Rocky' && r.s === 700), 'the same person on a second phone', x2.cloud.status);
+  const id = (p) => p.saved.uid, send = (p, writes) => web(`https://firestore.googleapis.com/v1/${root.slice(0, -1)}:commit`, { body: JSON.stringify({ writes }), headers: { Authorization: 'Bearer id:' + id(p) } }).then((r) => r.ok), nm = (p, n) => ({ update: { name: root + 'names/' + n, fields: { u: { stringValue: id(p) } } } }), cd = (p, n) => { const c = boardCard(n, 1, monday(), 1); return { update: { name: root + 'board/' + id(p), fields: { n: { stringValue: c.n }, l: { integerValue: '' + c.l }, d: { integerValue: '' + c.d }, r: { integerValue: '' + c.r } } } }; };
+  ok(!await send(y, [nm(y, 'second')]) && !await send(y, [nm(y, 'second'), cd(y, 'Second')]) && !await send(y, [cd(y, 'Rocky')]) && !await send(y, [{ delete: root + 'names/rocky' }]) && !await send(y, [{ delete: root + 'names/iron max' }]) && !await send(y, [{ delete: root + 'board/' + id(y) }]), 'a cheater cannot keep two names, use the name of another or free it');
+  { const v = await make('v'), w = await make('w'); ok(await v.take('ROCKY__') === '' && await w.take('Ro.ck-y') === '' && names() === was(['iron max', 'lea', 'ro.ck-y', 'rocky', 'rocky__']), 'ROCKY__, Ro.ck-y and Rocky are three people', names()); ok(await w.take('rocky__') === 'TAKEN' && await w.take('RO.CK-Y') === '', 'but capitals still do not count'); await v.cloud.remove(PW); await w.cloud.remove(PW); }
+  ok(!await send(y, [{ delete: root + 'names/iron max' }, nm(y, 'rocky '), { ...cd(y, 'Rocky'), update: { name: root + 'board/' + id(y), fields: { ...cd(y, 'Rocky').update.fields, n: { stringValue: 'Rocky ' } } } }]), 'a hidden space at the end is refused');
+  y.name = null; await y.cloud.sync(); ok(names() === was(['lea', 'rocky']), 'leaving frees the nickname', names()); await z.cloud.remove(PW); ok(names() === was(['rocky']), 'deleting the account too', names());
+  docs.set(root + 'board/' + id(y), { fields: cd(y, 'Rocky').update.fields }); y.name = 'Rocky'; await y.cloud.sync(); ok(y.cloud.status.taken === 'Rocky' && y.cloud.status.state === 'ok', 'joined before nicknames were unique: asked for another one', y.cloud.status); ok(await y.take('Rocky 2') === '' && !y.cloud.status.taken && names() === was(['rocky', 'rocky 2']), 'and goes on', names()); }
 print(`${pass} passed, ${bad} failed`);

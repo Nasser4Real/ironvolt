@@ -7,18 +7,47 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
-    // Leaderboard: everyone with an account can read it, each person writes only their own card.
+    // Leaderboard: everyone with an account can read it. Each person writes only their own card, with a nickname that is theirs.
+    // Changing the nickname or leaving must free the old one in the same step.
     match /board/{uid} {
       allow read: if request.auth != null;
-      allow delete: if request.auth != null && request.auth.uid == uid;
-      allow create, update: if request.auth != null && request.auth.uid == uid && goodCard(request.resource.data);
+      allow create: if me(uid) && goodCard(request.resource.data) && holds(uid, request.resource.data.n);
+      allow update: if me(uid) && goodCard(request.resource.data) && holds(uid, request.resource.data.n)
+        && (nameKey(resource.data.n) == nameKey(request.resource.data.n) || !holds(uid, resource.data.n));
+      allow delete: if me(uid) && (resource == null || !holds(uid, resource.data.n));
+    }
+
+    // Nicknames: names/{nickname in small letters} = { u: owner }. The first one to write it has it.
+    match /names/{key} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.keys().hasOnly(['u'])
+        && request.resource.data.u == request.auth.uid && uses(request.auth.uid, key);
+      allow delete: if request.auth != null && resource.data.u == request.auth.uid && !uses(request.auth.uid, key);
+    }
+
+    function me(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    // Max and MAX are the same nickname. Max, Max__ and M.a.x are three different ones.
+    function nameKey(n) {
+      return n.lower();
+    }
+    // After this step, does this person own this nickname?
+    function holds(uid, n) {
+      return existsAfter(/databases/$(database)/documents/names/$(nameKey(n)))
+        && getAfter(/databases/$(database)/documents/names/$(nameKey(n))).data.u == uid;
+    }
+    // After this step, does the card of this person use this nickname?
+    function uses(uid, key) {
+      return existsAfter(/databases/$(database)/documents/board/$(uid))
+        && nameKey(getAfter(/databases/$(database)/documents/board/$(uid)).data.n) == key;
     }
 
     // n: nickname, l: level, d: Monday of the week in days since 1970, r: d * 1000000 + score.
     // Only this week, and 20000 points at most.
     function goodCard(c) {
       return c.keys().hasAll(['n', 'l', 'd', 'r']) && c.keys().hasOnly(['n', 'l', 'd', 'r'])
-        && c.n is string && c.n.size() >= 1 && c.n.size() <= 16
+        && c.n is string && c.n.size() <= 16 && c.n.matches('[A-Za-z0-9][A-Za-z0-9._-]*( [A-Za-z0-9._-]+)*')
         && c.l is int && c.l >= 1 && c.l <= 200
         && c.d is int && c.r is int
         && c.d * 86400000 >= request.time.toMillis() - 777600000

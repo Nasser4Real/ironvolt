@@ -1,7 +1,7 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
-import { createAccount, MAIL_FROM, nickname, boardCard } from './account.js';
+import { createAccount, MAIL_FROM, nickname, nameKey, boardCard } from './account.js';
 import { freshData, load, save, accountStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
@@ -90,7 +90,7 @@ const cloud = createAccount({ store: accountStore, app: {
   paused: () => !!real,
   read: () => (real || !data.onboarded ? null : data),
   check: (d) => { if (!(d.v <= DATA_VERSION)) throw Object.assign(new Error('newer'), { code: 'NEWER' }); return readBackup(JSON.stringify({ app: 'ironvolt', data: d }), createEngine()); },
-  card: () => (real || !data.onboarded ? undefined : data.profile.board ? boardCard(data.profile.board, state.player.level, weekStart(Date.now()), state.weeks[weekKey(Date.now())]?.score || 0) : null),
+  card: (name = data.profile.board) => (real || !data.onboarded ? undefined : name ? boardCard(name, state.player.level, weekStart(Date.now()), state.weeks[weekKey(Date.now())]?.score || 0) : null),
   apply: (next) => {
     const old = data, here = data.onboarded ? route().name : 'home';
     if (real || (data.onboarded && here !== 'account' && document.activeElement?.matches('input,textarea,select'))) return false; // not while typing
@@ -120,6 +120,7 @@ async function loadBoard(again) {
   world.busy = true;
   try { await cloud.sync().catch(() => {}); world = { at: Date.now(), busy: true, ...(await cloud.board(weekStart(Date.now()))) }; } catch (e) { world = { at: Date.now(), busy: true, error: e.code === 'PERMISSION_DENIED' ? 'The leaderboard is not open yet.' : e.code ? e.message : 'The leaderboard could not be read.' }; }
   world.busy = false;
+  if (cloud.status.taken && $('#board')) return render(true);
   const el = $('#board'); if (el) el.innerHTML = boardList();
 }
 const rankRow = (place, name, text, score, more = '', me = false) => `<div class="rankrow ${me ? 'me' : ''}"><b class="pos">${place}</b><span class="grow"><b>${esc(name)}</b><small class="dim">${esc(text)}</small></span><b>${score}</b>${more}</div>`;
@@ -133,6 +134,7 @@ function boardAll() {
   if (real) return '<p class="dim">Stop the test mode to see it.</p>';
   if (!cloud.on || cloud.status.state === 'signin') return `<p class="dim">Compare your week with everyone who joined.</p>${btn('go', cloud.on ? 'Sign in again' : 'Create a free account', 'line on', 'data-to="account"')}`;
   if (!data.profile.board) return `<p class="dim">Compare your week with everyone who joined. They see only your nickname, your level and your points of the week.</p>${btn('boardJoin', 'Join the leaderboard', 'line on')}`;
+  if (cloud.status.taken) return `<p><b class="bad">${esc(cloud.status.taken)} is already taken.</b> Choose another nickname to appear here.</p>${btn('boardEdit', 'Choose a nickname', 'line on')}`;
   return `<div id="board" aria-live="polite">${boardList()}</div>${btn('boardEdit', 'Nickname or leave', 'text small')}`;
 }
 function rebuild() {
@@ -1130,12 +1132,8 @@ const A = {
   // scores
   boardTab: (d) => { boardTab = d.k; render(true); },
   boardAgain: () => { world = { at: 0, busy: false }; $('#board').innerHTML = boardList(); loadBoard(true); },
-  boardJoin: async () => { const n = await askNickname('Join the leaderboard', 'Join'); if (n) setNickname(n); },
-  boardEdit: async () => {
-    const n = await askNickname('Your nickname', 'Save', [['leave', 'Leave the leaderboard', 'line danger']]);
-    if (n !== 'leave') { if (n) setNickname(n); return; }
-    setNickname(null); toast('You left the leaderboard.');
-  },
+  boardJoin: () => askNickname('Join the leaderboard', 'Join'),
+  boardEdit: () => askNickname('Your nickname', 'Save', [['leave', 'Leave the leaderboard', 'line danger']]),
   shareScore: async () => {
     const code = 'IV1.' + btoa(unescape(encodeURIComponent(JSON.stringify({ i: (data.profile.id ||= uid()), n: data.profile.name || APP.noName, w: state.week.key, s: state.week.score, l: state.player.level }))));
     persist(); await shareText(code, 'Score code copied. Send it to your friend.');
@@ -1227,12 +1225,25 @@ function setTuning(t) {
   } catch { data.tuning = old; rebuild(); recalc(); render(true); toast('These values do not work. Nothing was changed.'); return false; }
 }
 function rebuildWith(d) { data = d; Object.assign(intro, { step: 'poster', goals: [], days: FIRST_DAYS, experience: 'noob', gear: [] }); rebuild(); changed(); stack = [{ name: 'home' }]; render(); warmImages(); }
+// Asks again until the nickname is free. It is taken online first, then saved here.
 async function askNickname(title, yes, more = []) {
-  let n = '';
-  const v = await sheet(title, `<p class="dim small">Everyone with an account can see it, so avoid your full name.</p><label class="field">Nickname, 16 letters at most<input id="nick" maxlength="16" autocomplete="off" value="${esc(data.profile.board || nickname(data.profile.name))}"></label>`, [['yes', yes, 'big'], ...more, ['', 'Cancel', 'text']], () => { n = nickname($('#nick').value); return true; });
-  if (v === 'leave') return v;
-  if (v && !n) toast('Write a nickname with letters or numbers.');
-  return v ? n : null;
+  let typed = data.profile.board || nickname(data.profile.name), error = '';
+  for (;;) {
+    const v = await sheet(title, `<p class="dim small">Everyone with an account can see it, so avoid your full name. Use letters, numbers, spaces and . - _ (16 at most).</p><label class="field">Nickname<input id="nick" data-i="nick" maxlength="16" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" value="${esc(typed)}"></label><p id="nickinfo" class="small ${error ? 'bad' : 'dim'}" role="status">${esc(error)}</p>`, [['yes', yes, 'big'], ...more, ['', 'Cancel', 'text']], () => { typed = $('#nick').value; return true; });
+    if (v === 'leave') { setNickname(null); return toast('You left the leaderboard. Your nickname is free again.'); }
+    if (!v) return;
+    const n = nickname(typed);
+    if (!n) { error = 'Write a nickname with letters or numbers.'; continue; }
+    toast('Checking…');
+    try { await cloud.rename(n); setNickname(n); return toast(`${n} is yours.`); } catch (e) { typed = n; error = e.code === 'PERMISSION_DENIED' ? 'The leaderboard is not open yet.' : e.code ? e.message : 'Something went wrong. Try again.'; }
+  }
+}
+let nickTimer;
+function checkNickname() {
+  clearTimeout(nickTimer);
+  const say = (text, cls) => { const el = $('#nickinfo'); if (el) { el.textContent = text; el.className = `small ${cls}`; } }, n = nickname($('#nick').value);
+  say(n && n !== $('#nick').value.trim() ? `It will be written ${n}` : '', 'dim');
+  if (n) nickTimer = setTimeout(async () => { try { const free = await cloud.free(n); if ($('#nick') && nickname($('#nick').value) === n) say(nameKey(n) === nameKey(data.profile.board || '') ? `${n} is yours.` : free ? `${n} is free.` : `${n} is already taken.`, free ? 'accent' : 'bad'); } catch { /* checked again when saving */ } }, 500);
 }
 function setNickname(n) {
   data.profile.board = n; persist(); world = { at: 0, busy: false }; render(true);
@@ -1248,6 +1259,7 @@ async function shareText(text, copied) {
 // Typing: values are stored at once, without redrawing, so the keyboard stays open.
 const I = {
   wbw: (el) => { const v = parse(el.value); data.settings.bodyweight = v ? v * E.unitKg(U()) : null; persist(); },
+  nick: checkNickname,
   wname: (el) => { data.profile.name = el.value.trim(); persist(); },
   name: (el) => { data.profile.name = el.value.trim(); persist(); },
   draftName: (el) => { route().title = el.value; },

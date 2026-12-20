@@ -4,6 +4,7 @@
 // Online, for each person: users/{uid} = { rev, parts, at } and users/{uid}/parts/{0, 1...} = { rev, text }, the data cut in pieces.
 // They are all written in one go, and only if nobody wrote in between. The Firestore rules let each person open only their own.
 //
+// Nicknames are unique: names/{nickname in small letters} = { u: uid }, taken and freed together with the card of the leaderboard.
 // The leaderboard, only for people who join it: board/{uid} = { n: nickname, l: level, d: Monday of the week in days since 1970, r: d * 1000000 + score }.
 // r sorts by week, then by score. Everyone with an account can read it. The rules are in firestore.rules: paste them in Firebase after a change.
 
@@ -70,7 +71,9 @@ export function cut(data, size = PART) {
 
 // ---------- leaderboard ----------
 const WEEK = 1000000, MOST = 20000; // same numbers in firestore.rules
-export const nickname = (s) => String(s ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim();
+// Plain letters only (Zoé becomes Zoe), so two nicknames never look the same. nameKey: only capitals do not count. Max and MAX are one nickname, Max__ and M.a.x are others.
+export const nickname = (s) => String(s ?? '').normalize('NFD').replace(/[^A-Za-z0-9 ._-]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+/, '').slice(0, 16).trim();
+export const nameKey = (n) => n.toLowerCase();
 const dayNumber = (monday) => { const t = new Date(monday); return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 864e5; };
 export const boardCard = (name, level, monday, score) => { const d = dayNumber(monday); return { n: nickname(name) || 'Player', l: Math.min(200, Math.max(1, Math.round(level))), d, r: d * WEEK + Math.min(MOST, Math.max(0, Math.round(score))) }; };
 
@@ -85,12 +88,12 @@ const RACE = ['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'];
 const fail = (code, text) => Object.assign(new Error(text || SAY[code] || 'Something went wrong online. Try again.'), { code });
 
 // app: { read(): the data, or null when it must not be copied (test mode, first launch), apply(data): replaces it, check(data): validated and up to date, or throws,
-//        card(): the line of the leaderboard, null when not joined, undefined when it must not change,
+//        card(nickname): the line of the leaderboard, null when not joined, undefined when it must not change,
 //        ask(mine, theirs): 'both' | 'online' | null, changed(): the status is different }
 // store: { get, set } for the account itself. web: fetch.
 export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 5000 }) {
   let me = null, token = null, until = 0, busy = null, again = false, timer = null;
-  const status = { state: 'off', error: '' }; // off | ok | waiting | busy | signin | update
+  const status = { state: 'off', error: '', taken: '' }; // off | ok | waiting | busy | signin | update. taken: the nickname that somebody else has
   const set = (state, error = '') => { status.state = state; status.error = error; app.changed?.(); };
   const keep = () => store.set(me);
 
@@ -177,13 +180,34 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     me.rev = rev; me.base = p; me.at = Date.now(); await keep();
   }
   // The line on the leaderboard follows each round. A problem here never stops the copy of the data.
-  const seat = () => `${ROOT}/board/${me.uid}`;
+  const seat = () => `${ROOT}/board/${me.uid}`, nameDoc = (key) => `${ROOT}/names/${key}`;
+  const commit = async (writes) => ask(`${API}:commit`, { auth: await fresh(), body: { writes } });
+  const open = async (name) => { try { return (await ask(`https://firestore.googleapis.com/v1/${name.replace(/ /g, '%20')}`, { auth: await fresh() })).fields; } catch (e) { if (e.code === 'NOT_FOUND') return null; throw e; } };
+  const whole = (v) => ({ integerValue: String(v) }), line = (c) => ({ update: { name: seat(), fields: { n: { stringValue: c.n }, l: whole(c.l), d: whole(c.d), r: whole(c.r) } } });
+  // The nickname my online card uses now, if it is really mine.
+  async function held() { const n = (await open(seat()))?.n.stringValue, key = n && nameKey(n); return key && /^[a-z0-9][a-z0-9 ._-]*$/.test(key) && (await open(nameDoc(key)))?.u.stringValue === me.uid ? key : null; }
+  // Takes the nickname of this card and frees the old one, in one step: either both happen or none.
+  async function claim(c) {
+    const owner = me, key = nameKey(c.n);
+    for (let i = 0; ; i++) {
+      const [old, now] = await Promise.all([held(), open(nameDoc(key))]);
+      if (me !== owner) return;
+      if (now && now.u.stringValue !== me.uid) throw fail('TAKEN', `${c.n} is already taken.`);
+      try {
+        await commit([...(now ? [] : [{ update: { name: nameDoc(key), fields: { u: { stringValue: me.uid } } }, currentDocument: { exists: false } }]), ...(old && old !== key ? [{ delete: nameDoc(old) }] : []), line(c)]);
+        break;
+      } catch (e) { if (i || ![...RACE, 'PERMISSION_DENIED'].includes(e.code)) throw e; } // somebody may have taken it just now: look again
+    }
+    if (me === owner) { me.card = c; me.named = key; status.taken = ''; await keep(); }
+  }
+  async function unseat() { const old = await held(); await commit([{ delete: seat() }, ...(old ? [{ delete: nameDoc(old) }] : [])]); }
   async function publish() {
     const c = app.card?.(), owner = me;
-    if (c === undefined || (c ? me.card && same(c, me.card) : !me.card)) return;
-    const whole = (v) => ({ integerValue: String(v) });
-    await ask(`${API}:commit`, { auth: await fresh(), body: { writes: [c ? { update: { name: seat(), fields: { n: { stringValue: c.n }, l: whole(c.l), d: whole(c.d), r: whole(c.r) } } } : { delete: seat() }] } });
-    if (me === owner) { me.card = c; await keep(); }
+    if (c === undefined || (c ? me.card && same(c, me.card) && me.named === nameKey(c.n) : !me.card)) return;
+    if (c && me.named === nameKey(c.n)) try { await commit([line(c)]); if (me === owner) { me.card = c; await keep(); } return; } catch (e) { if (e.code !== 'PERMISSION_DENIED') throw e; }
+    if (c) return claim(c).catch((e) => { if (e.code === 'TAKEN') status.taken = c.n; throw e; });
+    await unseat();
+    if (me === owner) { me.card = me.named = null; await keep(); }
   }
   const over = (r, op = 'GREATER_THAN_OR_EQUAL') => ({ fieldFilter: { field: { fieldPath: 'r' }, op, value: { integerValue: String(r) } } });
   const count = async (where) => +(await ask(`${API}:runAggregationQuery`, { auth: await fresh(), body: { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: 'board' }], ...(where ? { where } : {}) }, aggregations: [{ alias: 'n', count: {} }] } } }))[0].result.aggregateFields.n.integerValue;
@@ -227,7 +251,7 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     if (how === 'signUp') await sendLink().catch(() => {}); // the account works without it, and the page has a button to send it again
     try { return await sync(); } catch (e) { if (e.code === 'CANCELLED') await leave(); throw e; }
   }
-  async function leave() { clearTimeout(timer); timer = null; me = null; token = null; await store.set(null); set('off'); }
+  async function leave() { clearTimeout(timer); timer = null; me = null; token = null; status.taken = ''; await store.set(null); set('off'); }
 
   return {
     status, sync, touch, leave,
@@ -236,6 +260,9 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     create: (email, password) => enter('signUp', email, password),
     signIn: (email, password) => enter('signInWithPassword', email, password),
     confirm: sendLink,
+    // Is this nickname free, or already mine?
+    async free(name) { if (!me?.refresh) throw fail('SIGN_IN', 'Sign in first.'); const uid = me.uid, d = await open(nameDoc(nameKey(name))); return !d || d.u.stringValue === uid; },
+    async rename(name) { if (!me?.refresh) throw fail('SIGN_IN', 'Sign in first.'); await busy?.catch(() => {}); const c = app.card(name); if (c) await claim(c); },
     // The best of this week, how many people joined in all, and my place when I am not in the list.
     async board(monday, most = 50) {
       if (!me?.refresh) throw fail('SIGN_IN', 'Sign in first.');
@@ -250,7 +277,7 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     async remove(password) {
       await busy?.catch(() => {});
       welcome(await auth('signInWithPassword', { email: me.email, password, returnSecureToken: true }));
-      await ask(`${API}:commit`, { auth: token, body: { writes: [{ delete: seat() }] } }).catch((e) => { if (e.code !== 'PERMISSION_DENIED' || me.card) throw e; }); // refused when the leaderboard is not open
+      await unseat().catch((e) => { if (e.code !== 'PERMISSION_DENIED' || me.card) throw e; }); // refused when the leaderboard is not open
       const t = await top();
       if (t) await ask(`${API}:commit`, { auth: token, body: { writes: [...Array.from({ length: t.parts }, (_, i) => ({ delete: part(i) })), { delete: home() }] } });
       await auth('delete', { idToken: token });
