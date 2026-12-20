@@ -60,8 +60,8 @@ async function web(url, o) {
   const n = decodeURIComponent(url.split('/v1/')[1]); if (/\/(board|names)\//.test(n) ? closed() : !mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); return docs.has(n) ? bodyOf({ name: n, ...docs.get(n) }) : err(404, `Document "${n}" not found.`, 'NOT_FOUND');
 }
 function phone(data, answer = 'both') {
-  const p = { data, saved: null, typing: false, test: false, asked: 0, v: 5 };
-  p.app = { paused: () => p.test, read: () => (p.data.onboarded ? p.data : null), check: (d) => { if (d.v > p.v) throw Object.assign(new Error('x'), { code: 'NEWER' }); return d; }, apply: (n) => { if (p.typing) return false; p.data = clone(n); return true; }, ask: async () => { p.asked++; return answer; } };
+  const p = { data, saved: null, kept: [], from: [], typing: false, test: false, asked: 0, v: 5 };
+  p.app = { paused: () => p.test, read: () => (p.data.onboarded ? p.data : null), check: (d) => { if (d.v > p.v) throw Object.assign(new Error('x'), { code: 'NEWER' }); return d; }, keep: async () => { p.kept.push(clone(p.data)); }, apply: (n) => { if (p.typing) return false; p.data = n ? clone(n) : { ...D(), onboarded: false, profile: {} }; return true; }, ask: async (m, t, from) => { p.asked++; p.from.push(from); p.online = t; return 'answer' in p ? p.answer : answer; } };
   p.store = { get: async () => clone(p.saved), set: async (x) => { p.saved = clone(x); } };
   p.cloud = createAccount({ app: p.app, store: p.store, web }); return p;
 }
@@ -104,9 +104,27 @@ const big = Array.from({ length: 1500 }, (_, i) => ({ id: 'b' + i, end: 1000 + i
 const O2 = phone({ ...D(), onboarded: false }); await O2.cloud.signIn('other@test.test', PW); ok(O2.data.sessions.length === 1501, 'and put back together', O2.data.sessions.length);
 O2.data.sessions.length = 1; await O2.cloud.sync(); ok([...docs.keys()].filter((k) => k.includes('users/u2/parts')).length === 1, 'old pieces removed');
 // leaving
-await O2.cloud.leave(); calls = []; O2.cloud.touch(); await O2.cloud.sync(); await fire(5000); ok(!calls.length && O2.data.sessions.length === 1 && O2.saved === null, 'signed out: data stays, nothing sent');
+await O2.cloud.leave(); calls = []; O2.cloud.touch(); await O2.cloud.sync(); await fire(5000); ok(!calls.length && O2.data.sessions.length === 1 && O2.saved.out && !O2.saved.refresh, 'signed out: data stays, nothing sent');
 ok(await fails(() => O.cloud.remove('wrong-password')) === 'INVALID_LOGIN_CREDENTIALS' && O.cloud.on, 'deleting needs the password'); await O.cloud.sync(); await O.cloud.remove(PW); ok(!O.cloud.on && !users.has('other@test.test') && ![...docs.keys()].some((k) => k.includes('users/u2')) && O.data.sessions.length === 1, 'account and copy deleted, data stays');
 ok([...docs.keys()].some((k) => k.includes('users/u1')), 'the other account is untouched'); ok(await fails(() => A.cloud.forgot('')) === 'MISSING_EMAIL' && await fails(() => A.cloud.forgot(EM)) === '' && mails.at(-1) === 'PASSWORD_RESET ' + EM, 'password reset');
+// ---- which progress is kept
+{ const one = D([s('s1'), s('s2')], { v: 6, profile: { name: 'N2S' } }), count = () => [...docs.keys()].filter((k) => /users\/u\d+$/.test(k)).length, p = phone(clone(one)); p.v = 6; await p.cloud.create('n2s@test.test', PW); const accounts = count();
+  const q = phone(D([s('s30'), s('s31')], { v: 6, profile: { name: 'guest' } })); q.v = 6; await q.cloud.signIn('n2s@test.test', PW); await p.cloud.sync();
+  ok(q.asked === 1 && q.from[0] === undefined && ids(q.data) === 's1,s2,s30,s31' && q.data.profile.name === 'N2S' && ids(p.data) === ids(q.data) && count() === accounts, 'progress made without an account joins the one character, on every phone', [ids(q.data), ids(p.data)]); ok(q.kept.length === 1 && ids(q.kept[0]) === 's30,s31' && q.kept[0].profile.name === 'guest', 'with a safety copy of the phone');
+  const r = phone(D([s('s40')], { v: 6 }), 'online'); r.v = 6; await r.cloud.signIn('n2s@test.test', PW); await p.cloud.sync(); ok(ids(r.data) === 's1,s2,s30,s31' && ids(p.data) === ids(r.data) && ids(r.kept[0]) === 's40', 'only my account: the account is untouched, the phone is in the safety copy', [ids(r.data), r.kept.length]);
+  // out and in again with the same account: no question, nothing lost, nothing back from the dead
+  await q.cloud.leave(); q.data.sessions = q.data.sessions.filter((x) => x.id !== 's30'); q.data.sessions.push(s('s60')); p.data.sessions.push(s('s61')); await p.cloud.sync(); await q.cloud.signIn('n2s@test.test', PW); ok(q.asked === 1 && ids(q.data) === 's1,s2,s31,s60,s61', 'out and in again: a simple merge', [q.asked, ids(q.data)]);
+  // out, closed, opened, in again
+  await q.cloud.leave(); const q2 = phone(q.data); q2.v = 6; q2.saved = q.saved; await q2.cloud.start(); ok(!q2.cloud.on && q2.cloud.status.state === 'off', 'still signed out after a restart'); await q2.cloud.signIn('n2s@test.test', PW); ok(!q2.asked && ids(q2.data) === ids(q.data), 'and in again');
+  // erased, then in again: everything comes back
+  await q2.cloud.leave(true); q2.data = D([], { v: 6 }); await q2.cloud.signIn('n2s@test.test', PW); await p.cloud.sync(); ok(ids(q2.data) === 's1,s2,s31,s60,s61' && ids(p.data) === ids(q2.data), 'erasing the phone never empties the account', [ids(q2.data), ids(p.data)]);
+  // a friend signs in on the same phone
+  const f = phone(D([s('s80')], { v: 6, profile: { name: 'friend' } })); f.v = 6; await f.cloud.create('friend@test.test', PW); await q2.cloud.leave(); q2.answer = 'online'; await q2.cloud.signIn('friend@test.test', PW); ok(q2.from.at(-1) === 'n2s@test.test' && ids(q2.data) === 's80' && q2.data.profile.name === 'friend', 'another person on this phone: told where the workouts come from', [q2.from, ids(q2.data)]); await f.cloud.sync(); await p.cloud.sync(); ok(ids(f.data) === 's80' && ids(p.data) === 's1,s2,s31,s60,s61', 'the two characters stay apart', [ids(f.data), ids(p.data)]);
+  // cancelled: the phone still belongs to the first account
+  q2.answer = null; await q2.cloud.leave(); q2.data.sessions.push(s('s81')); ok(await fails(() => q2.cloud.signIn('n2s@test.test', PW)) === 'CANCELLED' && !q2.cloud.on && ids(q2.data) === 's80,s81', 'cancelled'); const asked = q2.asked; await q2.cloud.signIn('friend@test.test', PW); ok(q2.asked === asked && ids(q2.data) === 's80,s81', 'and back to the right account without a question', [q2.asked - asked, ids(q2.data)]);
+  // a second account on a phone that already has one
+  await q2.cloud.leave(); q2.answer = 'online'; await q2.cloud.create('second@test.test', PW); ok(q2.online === null && q2.from.at(-1) === 'friend@test.test' && !q2.data.onboarded && !q2.data.sessions.length && ids(q2.kept.at(-1)) === 's80,s81', 'a second account starts from zero', [q2.data, q2.kept.length]); await f.cloud.sync(); ok(ids(f.data) === 's80,s81', 'and the first one keeps everything', ids(f.data));
+  const g = phone(D([s('s90')], { v: 6 })); g.v = 6; await g.cloud.create('first@test.test', PW); ok(!g.asked && ids(g.data) === 's90', 'a first account takes the progress of the phone without a question'); }
 // ---- leaderboard
 ok(nickname('  Zoé <b>💪 the   Great One!! ') === 'Zoe b the Great' && nickname('<>') === '' && nickname(null) === '', 'nicknames', nickname('  Zoé <b>💪 the   Great One!! '));
 const monday = (ago = 0) => { const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - (t.getDay() + 6) % 7 - 7 * ago); return +t; };

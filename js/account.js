@@ -62,6 +62,9 @@ export function merge(base, mine, theirs, prefer = 'mine') {
   return out;
 }
 
+// Two sets of workouts that never met. The workouts are added up, the rest comes from the account.
+export const together = (mine, theirs) => merge(null, mine, theirs, theirs.sessions.length ? 'theirs' : 'mine');
+
 // Only plain letters, so a cut never falls in the middle of an emoji.
 export function cut(data, size = PART) {
   const text = JSON.stringify(shared(data)).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')), out = [];
@@ -84,15 +87,17 @@ const SAY = {
   WEAK_PASSWORD: 'Use a longer password.', PASSWORD_DOES_NOT_MEET_REQUIREMENTS: 'Use a longer password.', TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a few minutes.', RESOURCE_EXHAUSTED: 'The online copy is full for today. It continues tomorrow.',
 };
 const SIGN_AGAIN = ['TOKEN_EXPIRED', 'USER_NOT_FOUND', 'INVALID_REFRESH_TOKEN', 'USER_DISABLED', 'INVALID_ID_TOKEN', 'INVALID_GRANT_TYPE', 'MISSING_REFRESH_TOKEN'];
+const CANCEL = 'Cancelled. This phone was not changed.';
 const RACE = ['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'];
 const fail = (code, text) => Object.assign(new Error(text || SAY[code] || 'Something went wrong online. Try again.'), { code });
 
 // app: { read(): the data, or null when it must not be copied (test mode, first launch), apply(data): replaces it, check(data): validated and up to date, or throws,
 //        card(nickname): the line of the leaderboard, null when not joined, undefined when it must not change,
-//        ask(mine, theirs): 'both' | 'online' | null, changed(): the status is different }
+//        ask(mine, theirs or null, email of the account these workouts come from): 'both' | 'online' | null, keep(): makes a safety copy, changed(): the status is different }
 // store: { get, set } for the account itself. web: fetch.
 export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 5000 }) {
-  let me = null, token = null, until = 0, busy = null, again = false, timer = null;
+  // me: the account signed in. past: the last one signed out of, with the print of its data, so coming back is a simple merge and another account is noticed.
+  let me = null, past = null, token = null, until = 0, busy = null, again = false, timer = null;
   const status = { state: 'off', error: '', taken: '' }; // off | ok | waiting | busy | signin | update. taken: the nickname that somebody else has
   const set = (state, error = '') => { status.state = state; status.error = error; app.changed?.(); };
   const keep = () => store.set(me);
@@ -111,7 +116,7 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
   const auth = (what, body) => ask(`https://identitytoolkit.googleapis.com/v1/accounts:${what}?key=${FIREBASE.key}`, { body });
   function welcome(r, email) {
     token = r.idToken; until = Date.now() + (r.expiresIn - 120) * 1000;
-    const known = me?.uid === r.localId ? me : {};
+    const before = me?.base ? me : me?.prior || past, known = me?.uid === r.localId ? me : before?.uid === r.localId ? before : before ? { prior: before } : {};
     me = { ...known, uid: r.localId, email: r.email || email, refresh: r.refreshToken };
   }
   async function fresh() {
@@ -164,12 +169,19 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
       else if (me.base) next = merge(me.base, mine, theirs);
       else {                                                               // first time this phone meets this account
         const here = print(mine).sessions, there = print(theirs).sessions, extra = mine.sessions.some((x) => here[x.id] !== there[x.id]); // workouts that are not online yet
-        const a = extra && theirs.sessions.length ? await app.ask(mine, theirs) : theirs.sessions.length || !mine.sessions.length ? 'online' : 'both';
-        if (!a || me !== owner) throw fail('CANCELLED', 'Cancelled. Nothing was changed.');
-        next = a === 'both' ? merge(null, app.read() || mine, theirs, theirs.sessions.length ? 'theirs' : 'mine') : theirs;
+        const a = extra && (theirs.sessions.length || me.prior) ? await app.ask(mine, theirs, me.prior?.email) : theirs.sessions.length || !mine.sessions.length ? 'online' : 'both';
+        if (!a || me !== owner) throw fail('CANCELLED', CANCEL);
+        next = a === 'both' ? together(app.read() || mine, theirs) : theirs;
+        if (extra) await app.keep?.();                                     // a safety copy of this phone, before anything is replaced
       }
       if (!app.apply(next)) throw fail('LATER');
-      me.rev = t.rev; me.base = print(theirs); me.at = Date.now(); await keep();
+      me.rev = t.rev; me.base = print(theirs); me.at = Date.now(); delete me.prior; await keep();
+    }
+    if (!t && me.prior && app.read()?.sessions.length) {                   // a new account, on a phone with the workouts of another one
+      const a = await app.ask(app.read(), null, me.prior.email);
+      if (!a || me !== owner) throw fail('CANCELLED', CANCEL);
+      if (a === 'online') { await app.keep?.(); if (!app.apply(null)) throw fail('LATER'); }
+      delete me.prior; await keep();
     }
     const now = app.read();
     if (!now || me !== owner) return;
@@ -246,17 +258,19 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     if (!password) throw fail('MISSING_PASSWORD');
     if (how === 'signUp' && password.length < 8) throw fail('WEAK_PASSWORD', 'Use at least 8 characters.');
     await busy?.catch(() => {});
+    const prior = me?.base ? me : me?.prior || past;
     welcome(await auth(how, { email, password, returnSecureToken: true }), email);
     await keep();
     if (how === 'signUp') await sendLink().catch(() => {}); // the account works without it, and the page has a button to send it again
-    try { return await sync(); } catch (e) { if (e.code === 'CANCELLED') await leave(); throw e; }
+    try { return await sync(); } catch (e) { if (e.code === 'CANCELLED') { await leave(true); past = prior || null; await store.set(past && { ...past, out: true }); } throw e; }
   }
-  async function leave() { clearTimeout(timer); timer = null; me = null; token = null; status.taken = ''; await store.set(null); set('off'); }
+  // forget: the workouts of this phone do not come from this account any more (erased or replaced).
+  async function leave(forget) { clearTimeout(timer); timer = null; past = forget ? null : me?.base ? me : me?.prior || past; me = null; token = null; status.taken = ''; await store.set(past && { ...past, refresh: null, out: true }); set('off'); }
 
   return {
     status, sync, touch, leave,
     get email() { return me?.email || ''; }, get on() { return !!me; }, get at() { return me?.at || null; }, get unconfirmed() { return !!me?.refresh && me.verified === false; },
-    async start() { me = (await store.get()) || null; if (me) { set(me.refresh ? 'waiting' : 'signin', me.refresh ? '' : 'Sign in again to continue the online copy.'); sync().catch(() => {}); } },
+    async start() { const v = (await store.get()) || null; if (v?.out) past = v; else me = v; if (me) { set(me.refresh ? 'waiting' : 'signin', me.refresh ? '' : 'Sign in again to continue the online copy.'); sync().catch(() => {}); } },
     create: (email, password) => enter('signUp', email, password),
     signIn: (email, password) => enter('signInWithPassword', email, password),
     confirm: sendLink,
@@ -281,7 +295,7 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
       const t = await top();
       if (t) await ask(`${API}:commit`, { auth: token, body: { writes: [...Array.from({ length: t.parts }, (_, i) => ({ delete: part(i) })), { delete: home() }] } });
       await auth('delete', { idToken: token });
-      await leave();
+      await leave(true);
     },
   };
 }

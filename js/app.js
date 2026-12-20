@@ -1,8 +1,8 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
-import { createAccount, MAIL_FROM, nickname, nameKey, boardCard } from './account.js';
-import { freshData, load, save, accountStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
+import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from './account.js';
+import { freshData, load, save, accountStore, safeStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
@@ -95,17 +95,33 @@ const cloud = createAccount({ store: accountStore, app: {
     const old = data, here = data.onboarded ? route().name : 'home';
     if (real || (data.onboarded && here !== 'account' && document.activeElement?.matches('input,textarea,select'))) return false; // not while typing
     try {
-      data = { ...next, active: old.active, seenDay: old.seenDay, sessionsAtBackup: old.sessionsAtBackup }; rebuild(); recalc();
+      data = { ...(next || freshData(createEngine())), active: next ? old.active : null, seenDay: old.seenDay, sessionsAtBackup: old.sessionsAtBackup }; rebuild(); recalc();
       stack = here === 'home' || !['quests', 'scores', 'body', 'live', 'settings', 'account', 'workouts'].includes(here) ? [{ name: 'home' }] : [{ name: 'home' }, { name: here }];
       render(true);
     } catch { data = old; rebuild(); recalc(); render(true); throw new Error('The online copy could not be read.'); }
     persist(); warmImages(); return true;
   },
-  ask: (mine, theirs) => sheet('Two sets of workouts', `<p class="dim">Your account has ${plural(theirs.sessions.length, 'workout')} online. This phone has ${plural(mine.sessions.length, 'workout')}.</p><p class="dim small">If you use only the online ones, the workouts of this phone are deleted.</p>`, [['both', 'Put them together', 'big'], ['online', 'Use only the online ones', 'line danger'], ['', 'Cancel']]),
+  keep: () => keepSafe(),
+  ask: (mine, theirs, from) => {
+    const other = from ? `<p class="dim">The workouts on this phone come from another account, <b>${esc(from)}</b>.</p>` : '', note = '<p class="dim small">An account has only one character. A safety copy of this phone is kept: find it in Settings, Account.</p>';
+    if (!theirs) return sheet('Start this new account from zero?', `${other}${progress('This phone', mine)}${note}`, [['online', 'Start from zero', 'big'], ['both', 'Copy these workouts into it'], ['', 'Cancel', 'text']]);
+    return sheet('Which progress do you keep?', `${other || '<p class="dim">Your account and this phone both have workouts.</p>'}${progress('Your account', theirs)}${progress('This phone', mine)}${progress('Put together', together(mine, theirs))}${note}`,
+      from ? [['online', 'Use only my account', 'big'], ['both', 'Put them together'], ['', 'Cancel', 'text']] : [['both', 'Put them together', 'big'], ['online', 'Use only my account'], ['', 'Cancel', 'text']]);
+  },
   changed: () => {
     if (cloud.status.state === 'signin' && data.onboarded && route().name === 'account' && !$('#auth')) return render(true); // the form is needed now
     const el = $('#cloud'); if (el) el.innerHTML = cloudLine(); const m = $('#mail'); if (m) m.innerHTML = mailNote(); },
 } });
+// What a set of data is worth, in one line. Used to compare before choosing.
+function progress(title, d) {
+  let level = 1; try { level = createEngine(d.tuning, d.custom).derive(d).player.level; } catch { /* shown as level 1 */ }
+  const last = Math.max(0, ...d.sessions.map((s) => s.end));
+  return `<div class="rankrow"><span class="grow"><b>${title}</b><small class="dim">${d.profile?.name ? `${esc(d.profile.name)}, ` : ''}${plural(d.sessions.length, 'workout')}${last ? `, last on ${date(last)}` : ''}</small></span>${lvl(level)}</div>`;
+}
+// The safety copy: this phone just before its data was replaced.
+let safe = null;
+async function keepSafe() { if (!real && data.sessions.length) { const copy = { at: Date.now(), data: structuredClone(data) }; await safeStore.set(copy); safe = copy; } }
+const safeCard = () => (safe ? `<section class="card"><div><h3>Safety copy</h3><p class="dim small">This phone before it was replaced, ${ago(safe.at)}.</p></div>${progress('Safety copy', safe.data)}<div class="two">${btn('safeBack', 'Get it back', 'line')}${btn('safeDrop', 'Delete it', 'line danger')}</div></section>` : '');
 const ago = (t) => (Date.now() - t < 9e4 ? 'just now' : `${dayKey(t) === dayKey(Date.now()) ? 'today' : date(t)} at ${new Date(t).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`);
 const mailNote = () => (cloud.unconfirmed ? `<section class="card"><h3>Confirm your email</h3><p class="dim small">Open the link sent to <b>${esc(cloud.email)}</b>. If you forget your password, this address is the only way back in.</p>${btn('confirmMail', 'Send the link again', 'line')}</section>` : '');
 const mailHelp = `<ul class="dim small"><li>It can take a few minutes.</li><li>Look in the <b>spam folder</b>. The sender is ${MAIL_FROM}</li>`;
@@ -685,6 +701,7 @@ V.account = () => `${head('Account')}<main>${cloud.on && cloud.status.state !== 
   ${btn('signOut', 'Sign out', 'line')}${btn('deleteAccount', 'Delete my account', 'line danger')}` : `
   <section class="card"><div><h3>${cloud.on ? 'Sign in again' : 'Keep your progress safe'}</h3><p class="dim small">${cloud.on ? 'The online copy has stopped. Your data is still on this phone.' : 'With a free account, your workouts are copied online. If you change or lose your phone, sign in and get them back.'}</p></div>${signForm(cloud.on ? 'sign' : '')}</section>
   ${cloud.on ? btn('signOut', 'Sign out', 'line') : ''}`}
+  ${safeCard()}
   <p class="dim small">${APP.name} also works without an account and without internet. The online copy has your name, body weight, workouts and goals. It is stored with Google Firebase, and the person who runs ${APP.name} could see it. If you join the leaderboard, people with an account see your nickname, level and points of the week.</p></main>`;
 
 V.settings = () => {
@@ -1187,6 +1204,15 @@ const A = {
     try { await cloud.confirm(); sheet('Check your emails', `<p class="dim">A link is on its way to <b>${esc(cloud.email)}</b>.</p>${mailHelp}<li>A typo in the address? Delete this account and create a new one. Your workouts stay on this phone.</li></ul>`, [['', 'OK', 'big']]); } catch (e) { toast(e.code ? e.message : 'Something went wrong. Try again.'); }
   },
   syncNow: () => (real ? toast('Stop the test mode first.') : cloud.sync().catch(() => {})),
+  safeBack: async () => {
+    if (real) return toast('Stop the test mode first.');
+    if (!(await sheet('Get this copy back?', `${progress('This phone now', data)}${progress('Safety copy', safe.data)}<p class="dim small">The two are swapped, so nothing is lost. ${cloud.on ? 'You will be signed out and your online copy does not change.' : ''}</p>`, [['', 'Cancel', 'big'], ['yes', 'Get it back', 'line']]))) return;
+    const old = safe; let d;
+    try { d = readBackup(JSON.stringify({ app: 'ironvolt', data: old.data }), createEngine()); } catch (e) { return toast(e.message); }
+    await cloud.leave(true); await keepSafe(); if (safe === old) { await safeStore.set(null); safe = null; }
+    rebuildWith(d); toast('Your safety copy is back.');
+  },
+  safeDrop: async () => { if (await sheet('Delete the safety copy?', `${progress('Safety copy', safe.data)}<p class="dim small">This cannot be undone.</p>`, [['', 'Keep it', 'big'], ['yes', 'Delete it', 'line danger']])) { await safeStore.set(null); safe = null; render(true); } },
   signOut: async () => { if (await sheet('Sign out?', '<p class="dim">Your workouts stay on this phone, but they are no longer copied online.</p>', [['', 'Stay signed in', 'big'], ['yes', 'Sign out', 'line danger']])) { await cloud.leave(); render(true); toast('Signed out.'); } },
   deleteAccount: async () => {
     if (real) return toast('Stop the test mode first.');
@@ -1202,7 +1228,7 @@ const A = {
   endBreak: () => { data.pauses.forEach((p) => { p.to ??= Date.now(); }); changed(); render(true); toast('Welcome back.'); },
   backup: async () => { if (real) return toast('Stop the test mode first.'); try { await exportBackup(data); data.sessionsAtBackup = data.sessions.length; persist(); render(true); toast('Backup created.'); } catch { toast('Backup not saved.'); } },
   shareApp: () => shareText(location.href.split(/[?#]/)[0], 'Link copied.'),
-  reset: async () => { if (await sheet('Erase everything?', '<p class="dim">All workouts, levels and goals on this phone will be deleted. ' + (cloud.on ? 'You will be signed out. Your online copy stays: sign in to get it back.' : 'This cannot be undone. Export a backup first if you may want them back.') + '</p>', [['', 'Keep my data', 'big'], ['yes', 'Erase everything', 'line danger']])) { await cloud.leave(); rebuildWith(freshData(createEngine())); } },
+  reset: async () => { if (await sheet('Erase everything?', '<p class="dim">All workouts, levels and goals on this phone will be deleted. ' + (cloud.on ? 'You will be signed out. Your online copy stays: sign in to get it back.' : 'This cannot be undone. Export a backup first if you may want them back.') + '</p>', [['', 'Keep my data', 'big'], ['yes', 'Erase everything', 'line danger']])) { await cloud.leave(true); await safeStore.set(null); safe = null; rebuildWith(freshData(createEngine())); } },
   version: () => { if (++taps >= 7) { taps = 0; data.settings.lab = !data.settings.lab; persist(); render(true); toast(data.settings.lab ? 'Tuning lab unlocked.' : 'Tuning lab hidden.'); } },
   labSave: () => {
     let t; try { t = JSON.parse($('#labtext').value || '{}'); if (!t || typeof t !== 'object' || Array.isArray(t)) throw 0; } catch { return toast('The text is not valid JSON. Check commas and quotes.'); }
@@ -1297,8 +1323,9 @@ const C = {
     if (real) return toast('Stop the test mode first.');
     try {
       const d = readBackup(await file.text(), createEngine());
-      if (await sheet('Replace your data with this backup?', `<p class="dim">The backup has ${plural(d.sessions.length, 'workout')}. This phone has ${plural(data.sessions.length, 'workout')}, which will be replaced.</p>`, [['', 'Cancel', 'big'], ['yes', 'Replace', 'line danger']])) {
+      if (await sheet('Replace your data with this backup?', `<p class="dim">The backup has ${plural(d.sessions.length, 'workout')}. This phone has ${plural(data.sessions.length, 'workout')}, which will be replaced${cloud.on ? ', also in your online copy' : ''}. A safety copy of this phone is kept in Settings, Account.</p>`, [['', 'Cancel', 'big'], ['yes', 'Replace', 'line danger']])) {
         const old = data;
+        await keepSafe(); if (!cloud.on) await cloud.leave(true);
         try { d.sessionsAtBackup = d.sessions.length; rebuildWith(d); toast('Backup restored.'); } catch { rebuildWith(old); toast('This backup is damaged. Nothing was changed.'); }
       }
     } catch (err) { toast(err.message); }
@@ -1348,6 +1375,7 @@ async function warmImages(ids) {
   render();
   if (failed) toast('Saving is blocked in this browser. Your progress will not be kept.');
   if (data.onboarded) protectStorage();
+  safeStore.get().then((x) => { safe = x || null; }).catch(() => {});
   cloud.start().then(() => { if (cloud.on && route().name === 'home') render(true); }).catch(() => {});
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {

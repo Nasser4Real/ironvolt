@@ -181,6 +181,8 @@ async function tx(mode, fn) {
   });
 }
 export const load = () => tx('readonly', (s) => s.get(KEY));
+// The safety copy: the data of this phone just before it was replaced. { at, data }
+export const safeStore = { get: () => tx('readonly', (s) => s.get('before')), set: (x) => tx('readwrite', (s) => s.put(x && JSON.parse(JSON.stringify(x)), 'before')) };
 // The account of this phone. Kept apart, so it is never in a backup file.
 export const accountStore = { get: () => tx('readonly', (s) => s.get('account')), set: (me) => tx('readwrite', (s) => s.put(me && JSON.parse(JSON.stringify(me)), 'account')) };
 
