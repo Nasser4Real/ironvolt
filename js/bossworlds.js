@@ -1,4 +1,4 @@
-// The sceneries that replace the sunset in the war cry of a boss: a burning city, a foundry, a jungle, a battlefield.
+// The sceneries that replace the sunset in the war cry of a boss: a burning city, a foundry, a jungle, a battlefield, a stadium.
 // Each one has: bands (colours of the sky, top to bottom), grid (the neon ground), make (what never moves, drawn once for each screen size),
 // light: the colour that falls on the floor, behind (over the sky, before the floor), floor (on the floor, under the boss) and front (over the boss).
 // The sky is counted in big pixels from the top left, with v.mid in the middle and v.horizon at the bottom. The floor is counted in boss pixels, from his feet.
@@ -261,4 +261,71 @@ const war = {
   },
 };
 
-export const WORLDS = { city, forge, jungle, war };
+// ---- Regieleki: an athletics stadium in a storm. The power comes back, the lights go on one by one, and a heart beats on the big screen. ----
+const PULSE = 912; // ms between two beats, the same as the beeps in bossfight.js
+const ecg = (p) => (p < 0.08 ? Math.sin(p / 0.08 * Math.PI) * 0.16 : p < 0.13 ? 0 : p < 0.16 ? -(p - 0.13) / 0.03 * 0.2 : p < 0.2 ? -0.2 + (p - 0.16) / 0.04 * 1.2 : p < 0.25 ? 1 - (p - 0.2) / 0.05 * 1.45 : p < 0.29 ? -0.45 + (p - 0.25) / 0.04 * 0.45 : p > 0.4 && p < 0.56 ? Math.sin((p - 0.4) / 0.16 * Math.PI) * 0.28 : 0);
+const stadium = {
+  bands: ['#05061a', '#080a24', '#0d1134', '#141a46', '#1d265a', '#29366f', '#394a86', '#50639c', '#7482ad', '#b9b78f'], grid: '255,232,80', light: '255,232,110',
+  make(L) {
+    const { u, mid } = L, side = (x) => Math.min(1, Math.abs(x - mid) / (65 * u));
+    const top = (x) => Math.min((47 + side(x) ** 2 * 9) * u, L.horizon - L.roof - 3 * u); // the roof rises towards us on both sides
+    const stand = layer(L, '#0b0f2a', (box) => {
+      for (let x = 0; x < L.wide; x++) { box(x, 0, 1, top(x)); box(x, top(x), 1, 2, '#2a3570'); }
+      for (let y = 2; y < 29 * u; y += 3) for (let x = y % 2; x < L.wide; x += 2) { const n = chance(x * 3.1 + y * 17); if (n > 0.3) box(x, y, 1, 1, ['#1c2454', '#2b3570', '#43508e', '#6a5a78', '#8a7a52'][Math.floor(n * 4.99)]); } // people
+      for (let x = mid % (26 * u) - 26 * u; x < L.wide; x += 26 * u) box(x, 0, 2 * u, 29 * u, '#070a1e'); // stairs
+      box(0, 0, L.wide, 2 * u, '#151b40');
+    });
+    const tower = layer({ ...L, wide: Math.round(26 * u), horizon: Math.round(74 * u) }, '#070a1c', (box) => { // a pylon
+      const c0 = 13 * u, h = 74 * u; for (let y = 0; y < h; y++) { const half = (1 - y / h) ** 1.3 * 8 * u + 1; box(c0 - half, y, 1.4, 1); box(c0 + half, y, 1.4, 1); const k = (y / (9 * u)) % 1; box(c0 - half + half * 2 * k, y, 1, 1); box(c0 + half - half * 2 * k, y, 1, 1); }
+      for (const [y, half] of [[50, 11], [61, 8]]) { box(c0 - half * u, y * u, half * 2 * u, 1.5); for (const s of [-1, 1]) box(c0 + s * half * u - 0.5, (y - 4) * u, 1, 4 * u); }
+    });
+    return { stand, tower, top };
+  },
+  behind(v) {
+    const { t, u, mid, horizon: hz, L } = v, wide = v.w / v.q;
+    const strike = (seed, age, x) => { // a bolt that falls on the stadium
+      if (age < 0 || age > 320) return;
+      const a = age > 70 && age < 120 ? 0.35 : 1 - age / 320; let turn = 0, fork = x; glow(v, x, 0, 70 * u, '190,205,255', 0.6 * a);
+      for (let y = 0; y < hz - 46 * u; y++) { if (y % 5 === 0) turn = (chance(seed * 31 + y) - 0.5) * 3.2; x += turn; if (y < hz * 0.35) fork = x; else { fork += seed % 2 ? 1 : -1; dot(v, fork, y, 1, 1, `rgba(255,240,140,${a * 0.6})`); } dot(v, x - 1, y, 4, 1, `rgba(255,220,60,${a * 0.5})`); dot(v, x, y, 2, 1, `rgba(255,255,236,${a})`); }
+    };
+    for (let i = 0; i < 3; i++) strike(i + 1, t - [0, 430, 1150][i], mid + [-46, 50, -30][i] * u);
+    const n = Math.floor((t - 1400) / 2600); if (n >= 0) strike(n + 5, (t - 1400) % 2600 - 1100, mid + (n % 2 ? 1 : -1) * (34 + chance(n) * 26) * u);
+    for (let i = 0; i < 16; i++) { const x = ((i * 0.618 + t / (52000 + i * 2600)) % 1.3 - 0.15) * wide, y = (4 + chance(i) * 16) * u, r = (9 + chance(i + 9) * 9) * u; blob(v, x, y, r, 'rgba(9,10,32,.72)'); blob(v, x + r * 0.7, y + 2 * u, r * 0.7, 'rgba(17,20,54,.6)'); } // clouds
+    const posts = [-58, 58].map((x) => mid + x * u), base = hz - L.tower.height - 12 * u;
+    for (const x of posts) image(v, L.tower, x - L.tower.width / 2, base);
+    for (const [h, half] of [[54, 11], [65, 8]]) for (const s of [-1, 1]) { // cables between the pylons, with the current that runs along them
+      const a = posts[0] + s * half * u, b = posts[1] + s * half * u, y0 = base + (74 - h + 9) * u, at = (p) => [a + (b - a) * p, y0 + Math.sin(p * Math.PI) * 9 * u];
+      for (let x = a; x < b; x++) dot(v, ...at((x - a) / (b - a)), 1, 1, '#05071a');
+      const run = (t / 620 + h * 0.13 + s * 0.2) % 1; for (let k = 0; k < 9; k++) if (run - k * 0.012 > 0) dot(v, ...at(run - k * 0.012), k < 2 ? 2 : 1, k < 2 ? 2 : 1, `rgba(255,${246 - k * 10},${170 - k * 14},${1 - k / 9})`);
+    }
+    image(v, L.stand, 0, 0);
+    for (let k = 0; k < 14; k++) { const n2 = Math.floor(t / 190 + k * 0.618), age = (t / 190 + k * 0.618) % 1; if (age < 0.5) { const x = chance(k * 5 + n2) * wide, y = hz - (4 + chance(k + n2 * 3) * 23) * u; dot(v, x, y, 2, 1, '#ffffff'); if (k % 3 === 0) glow(v, x, y, 5 * u, '220,230,255', 0.6); } } // flashes in the crowd
+    const h = 13 * u, y0 = hz - 43 * u, on = clamp((t - 250) / 200) * (t < 620 && Math.floor(t / 60) % 2 ? 0.4 : 1); // the screen around the stadium
+    dot(v, 0, y0 - 1, wide, h + 2, '#03040f'); dot(v, 0, y0, wide, h, `rgba(24,40,96,${0.8 * on})`);
+    for (let x = 0; x < wide; x += 6) dot(v, x, y0, 1, h, `rgba(90,120,220,${0.16 * on})`);
+    const span = PULSE * 3, head = (t / span % 1) * wide; let last = null;
+    for (let x = 0; x < wide; x++) {
+      const age = ((head - x + wide) % wide) / wide, p = (((t - age * span - 1400) / PULSE) % 1 + 1) % 1, y = y0 + h * 0.66 - ecg(p) * h * 0.56;
+      if (age < 0.9) { const from = last === null ? y : last, lo = Math.min(from, y), a = (1 - age * 0.75) * on; dot(v, x, lo - 1, 1, Math.abs(from - y) + 3, `rgba(255,214,40,${a * 0.35})`); dot(v, x, lo, 1, Math.abs(from - y) + 1, age < 0.02 ? '#ffffff' : `rgba(255,240,90,${a})`); last = y; } else last = null;
+    }
+    for (let i = 0; i < 6; i++) { // floodlights: they go on one after the other, from the outside to the middle
+      const s = i % 2 ? 1 : -1, x = mid + s * [60, 42, 24][i >> 1] * u, y = hz - L.top(Math.round(x)) - 5 * u, age = t - 150 - i * 130, lit = age < 0 ? 0 : age < 260 && Math.floor(age / 45) % 2 ? 0.3 : 1;
+      dot(v, x - 0.5, y, 1.5, 6 * u, '#0b0f2a'); dot(v, x - 6 * u, y - 2 * u, 12 * u, 5 * u, '#0b0f2a');
+      for (let k = 0; k < 8; k++) dot(v, x + (-5 + (k % 4) * 2.8) * u, y + (-1.2 + (k >> 2) * 2.2) * u, 1.6 * u, 1.2 * u, lit ? `rgba(255,252,220,${lit})` : '#1d2450');
+      if (lit) { glow(v, x, y, 21 * u, '255,246,180', 0.55 * lit); for (let k = 3; k < 40 * u; k += 2) { const half = (4 + k * 0.28) * u; dot(v, x - s * k * 0.5 - half, y + k, half * 2, 2, `rgba(255,248,190,${0.1 * lit * (1 - k / (40 * u))})`); } }
+    }
+    const flash = Math.max(0, 1 - t / 260); if (flash) dot(v, 0, 0, wide, hz, `rgba(255,250,200,${flash * 0.5})`);
+  },
+  floor(v) { // a running track. Light runs along the lanes, faster during the war cry.
+    const y0 = (v.hz - v.ground) / v.px, y1 = (v.front - v.ground) / v.px, grow = y0 + (y1 - y0) * out(v.t / 700), lanes = 8, half = (y) => 26 + (y - y0) / (y1 - y0) * 150;
+    for (let y = y0; y < grow - 1.5; y += 1.5) { const r = half(y); tile(v, -r, y, r * 2, 1.5, Math.floor((y - y0) / 12) % 2 ? 'rgba(176,58,52,.62)' : 'rgba(160,48,50,.62)'); }
+    for (let y = y0; y < grow - 1.5; y += 1.5) for (let i = 0; i <= lanes; i++) tile(v, (i / lanes * 2 - 1) * half(y) - 0.7, y, 1.5, 1.5, 'rgba(255,244,226,.8)');
+    for (let i = 0; i < lanes; i++) for (let r = 0; r < 2; r++) {
+      const p = (v.now / (760 + chance(i + r * 9) * 620) + chance(i * 3 + r)) % 1, k = p * p; // it speeds up as it comes closer
+      for (let j = 0; j < 12; j++) { const y = y0 + (y1 - y0) * k - j * (0.8 + k * 4); if (y < y0 || y > grow - 2) continue; const z = 1.5 + (y - y0) / (y1 - y0) * 4; tile(v, ((i + 0.5) / lanes * 2 - 1) * half(y) - z / 2, y, z, 1.5 + k * 3, `rgba(255,${250 - j * 6},${190 - j * 14},${0.95 * (1 - j / 12)})`); }
+    }
+  },
+  front(v) { drift(v, 24, -1, ['#fffbd0', '#ffe84a', '#8fb0ff'], { slow: 1700, tail: 1 }); },
+};
+
+export const WORLDS = { city, forge, jungle, war, stadium };

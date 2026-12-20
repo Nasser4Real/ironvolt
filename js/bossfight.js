@@ -16,6 +16,7 @@ import { WORLDS, canvas, chance, stamped } from './bossworlds.js';
 // eclipse: [x, y, radius] of the black sun of the war cry. It stays behind him, and the sky turns red. slash: a sword cuts the screen before the flash.
 // night: the sky of the war cry, see NIGHTS. graves: a full moon rises over a graveyard, with lightning, bats, fog, and hands of bone that come out of the floor.
 // world: a whole scenery for the war cry, see bossworlds.js.
+// hover: it floats, this far up and down. dash: it comes in by jumps from side to side, with a trail of lightning. arcs: electricity between two places [x, y, x, y], calm then war cry.
 // skulls: eyes that light up in turn when he waits. glow: colours of the eyes, centre and edge. ray: colour of the roar lines.
 // mouth: where the lines of the roar start. paint: colours of the title, top to bottom. sound: see VOICES.
 export const FIGHTERS = {
@@ -41,6 +42,12 @@ export const FIGHTERS = {
   row: { name: 'BARSERKER', line: 'BARSERKER SEES ONLY RED!', img: 'barserker', feet: 238, mid: 129, top: 24, shadow: 96, sound: 'barserker', fine: true, march: 3, grow: 0.07, reps: 430, slash: true, night: 'red', eclipse: [138.5, 57, 26.5], mouth: [69, 94],
     eyes: [[[75, 83.5, 14], [60, 86, 7]], [[76, 72, 17], [59, 73, 9], [77, 94, 20]]], glow: ['255,70,40', '255,0,20'], ray: '255,130,90',
     paint: ['#fff4ee', '#ffc9b5', '#ff8467', '#f53f31', '#cf1a24', '#9c1022', '#6b0d1f'] },
+  cardio: { name: 'REGIELEKI', line: 'REGIELEKI IS FULLY CHARGED!', img: 'regieleki', feet: 236, mid: 127, top: 36, shadow: 60, sound: 'eleki', world: 'stadium', fine: true, hover: 4, dash: true, grow: 0.05, mouth: [113, 112],
+    halo: [127, 127, 103, 102], glow: ['255,120,90', '255,30,50'], ray: '255,246,150',
+    eyes: [0, 1].map((hot) => [[98.5, 107], [103.5, 112], [99, 118.5], [111, 110.3], [120, 110.3], [128, 104.7], [128, 116]].map(([x, y]) => [x, y, hot ? 9 : 6])),
+    arcs: [[[4, 174, 50, 113], [252, 178, 190, 106], [88, 108, 92, 146], [160, 100, 152, 140], [112, 138, 136, 155], [108, 164, 112, 186], [132, 160, 128, 188]],
+      [[14, 58, 60, 88], [241, 50, 196, 84], [20, 70, 84, 120], [236, 62, 160, 112], [96, 82, 150, 78], [88, 108, 94, 146], [160, 100, 150, 142], [106, 140, 138, 156], [104, 160, 112, 186], [140, 160, 128, 188], [60, 124, 28, 160], [194, 120, 228, 162]]],
+    paint: ['#fffff0', '#fff8ae', '#ffee4c', '#ffd21f', '#e0a21c', '#5573d8', '#2c3f9c'] },
 };
 // The skies that replace the sunset in the war cry. city: buildings and their windows, none over a graveyard. grid: the neon ground.
 const NIGHTS = {
@@ -54,6 +61,9 @@ const HANDS = [['......o......', '...o..o..o...', '...o..x..o...', '.o.x..o..x..
 const GRABS = [[-72, -44, 1, 0], [62, -50, 0.9, 1], [103, -30, 1.15, 1], [-110, -20, 1.2, 0], [-50, 22, 1.5, 0], [84, 14, 1.4, 1], [26, 34, 1.65, 1], [-98, 38, 1.7, 0]];
 const BATS = [['o.......o', 'oo.o.o.oo', '.ooooooo.', '...ooo...', '....o....'], ['.........', '...o.o...', '.ooooooo.', 'oo.ooo.oo', 'o...o...o']];
 const BEAT = 130; // ms between two hits on the chest
+// The way of the dash: [moment, place]. 0 is the middle, 1 the width of the screen. It stops for a blink between two jumps.
+const DASH = [[0, 1.3], [0.14, -0.4], [0.28, -0.38], [0.4, 0.4], [0.54, 0.38], [0.66, -0.22], [0.8, -0.2], [0.94, 0], [1, 0]];
+const dashAt = (p) => { p = Math.min(1, Math.max(0, p)); const i = Math.max(1, DASH.findIndex(([at]) => at >= p)), [a, x] = DASH[i - 1], [b, y] = DASH[i]; return x + (y - x) * (p - a) / (b - a); };
 const STRIKES = [[0, 0.8], [520, 0.7], [1040, 0.9]], FAR = 1900; // lightning: [ms after the war cry starts, strength], then once after each breath
 // The sounds that change from one boss to the other.
 const VOICES = {
@@ -105,6 +115,16 @@ const VOICES = {
       if (big) { play('choir', 0, 2.4, 1); play('stomp', 0, 0.9); for (let i = 1; i < 4; i++) { play('scrape', i * 0.43 + 0.08, 0.16, 0.7); play('chain', i * 0.43 + 0.1, 0.2, 0.8); } }
     },
     idle: (play) => { play('breath'); play('heart', 0.2, 1); play('heart', 1.4, 0.9); play('heart', 2.6, 0.8); play('chain', 1.9, 0.35, 0.3); },
+  },
+  eleki: { // jumps of lightning, a voice like a machine, and the beeps of a heart monitor
+    enter: (play, len) => { play('menace', 0, len); [[0, -0.8], [0.22, 0.8], [0.43, -0.5], [0.64, 0]].forEach(([at, pan], i) => play('dash', at, 0.8 + i * 0.1, pan)); },
+    land: (play) => { play('zap', 0, 0.3, 1); play('thunder', 0, 0.6); },
+    flash: (play) => { play('impact'); play('zap', 0.03, 0.25, 1); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.1 : 0.85, 'eleki'); play('zap', 0, big ? 1.1 : 0.4, big ? 1 : 0.7);
+      if (big) { play('thunder', 0, 0.9); play('charge', 0.05, 1.2, 1); play('thunder', 1.15, 0.6); }
+    },
+    idle: (play) => { for (let i = 0; i < 5; i++) play('beep', i * 0.912, 1); play('hum', 0, 4.2, 0.7); play('zap', 1.3, 0.14, 0.3); play('zap', 3.2, 0.2, 0.35); play('thunder', 2.5, 0.3); },
   },
   sergeant: { // a war machine: boots in step, a drill whistle, a siren, and steam under pressure
     enter: (play, len) => { play('menace', 0, len); for (let i = 1; i < 4; i++) { play('stomp', i * 0.2, 0.6); play('servo', i * 0.2 - 0.12, 0.12, 0.6); } },
@@ -231,7 +251,7 @@ export function soundtrack(who, goal, play, puff = () => {}) {
     ...T.jolt.map((at, i) => [at, () => { play('stomp', 0, 0.75 + i * 0.25); play('rattle', 0.03, 1 + i * 0.4); }]),
     [T.go, () => play('drag', 0, (T.gone - T.go) / 1000)],
     [T.shade, () => voice.enter(play, (T.flash - T.shade) / 1000 - 0.1)],
-    [T.land, () => { voice.land(play); if (!who.hang) puff(14, 0.1); }],
+    [T.land, () => { voice.land(play); if (!who.hang && !who.hover) puff(14, 0.1); }],
     [T.flash - 480, () => play('riser', 0, 0.48)],
     [T.flash - 260, () => voice.cut?.(play)],
     [T.flash, () => voice.flash(play)],
@@ -259,7 +279,7 @@ export async function bossIntro(id, opt = {}) {
   let list;
   try { list = await Promise.all(names.map(load)); } catch (err) { el.remove(); throw err; }
   const pic = Object.fromEntries(names.map((n, i) => [n, list[i]]));
-  const calm = breaths(pic[who.img], who.feet, who.hang ? [0] : [0, 1, 2, 3], null, who.hold), loud = breaths(pic[`${who.img}-roar`], who.feet, who.hang ? [0] : [0, 1], null, who.hold);
+  const calm = breaths(pic[who.img], who.feet, who.hang || who.hover ? [0] : [0, 1, 2, 3], null, who.hold), loud = breaths(pic[`${who.img}-roar`], who.feet, who.hang || who.hover ? [0] : [0, 1], null, who.hold);
   const dark = breaths(pic[shade], who.feet, [0], '#0b0418'), white = breaths(pic[shade], who.feet, [0], '#ffffff');
   const cv = el.firstChild, c = cv.getContext('2d');
   let smoke = null, w, h, dpr, back, m; // m: measures that depend on the screen
@@ -360,7 +380,7 @@ export async function bossIntro(id, opt = {}) {
 
       // The boss.
       if (t >= T.shade) {
-        const near = clamp((t - T.shade) / (T.land - T.shade)), come = out(near), falls = who.hang || who.drop, x0 = w / 2 + (falls ? 0 : (1 - come) * (w / 2 + 130 * m.px));
+        const near = clamp((t - T.shade) / (T.land - T.shade)), come = out(near), falls = who.hang || who.drop, x0 = w / 2 + (falls ? 0 : who.dash ? dashAt(near) * w : (1 - come) * (w / 2 + 130 * m.px));
         const rest = Math.max(0, t - T.land); // hanging: the chains stop the fall, then he swings
         const fall = !falls ? 0 : -(1 - near * near) * m.ground * 1.05 + (!who.hang ? 0 : Math.exp(-rest / 300) * Math.sin(rest / 60) * 9 * m.px);
         const swing = who.hang ? (0.02 * Math.sin(t / 820) + 0.05 * Math.sin(rest / 260) * Math.exp(-rest / 700)) * (rest ? 1 : 0.3) : 0;
@@ -377,13 +397,15 @@ export async function bossIntro(id, opt = {}) {
         if (who.graves && t >= T.roar2) { fog(t, s, false); hands(t, s, false); }
         if (big) rays(t);
         c.save(); if (falls) { c.translate(x0, 0); c.rotate(swing); c.translate(-x0, fall); }
-        const lift = who.hang || t < T.roar1 ? 0 : roaring ? (beat % 3 === 0 ? 1 : 0) : [0, 0, 1, 2, 3, 3, 2, 1][Math.floor(t / 190) % 8];
+        if (who.hover) c.translate(0, Math.sin((t - T.land) / 520) * who.hover * m.px);
+        const lift = who.hang || who.hover || t < T.roar1 ? 0 : roaring ? (beat % 3 === 0 ? 1 : 0) : [0, 0, 1, 2, 3, 3, 2, 1][Math.floor(t / 190) % 8];
         const since = t - T.roar2, up = roaring && !(who.reps && big && since > who.reps && since % who.reps < who.reps * 0.3); // top or bottom of a repetition
         if (who.eclipse && t >= T.roar1 && !up) eclipse(t, s);
-        const hop = who.hang ? 0 : t >= T.land && t < T.land + 200 ? Math.sin((t - T.land) / 200 * Math.PI) * 5 * m.px : who.march && t < T.land ? Math.abs(Math.sin((t - T.shade) / (T.land - T.shade) * who.march * Math.PI)) * 7 * m.px : 0;
+        const hop = who.hang || who.hover ? 0 : t >= T.land && t < T.land + 200 ? Math.sin((t - T.land) / 200 * Math.PI) * 5 * m.px : who.march && t < T.land ? Math.abs(Math.sin((t - T.shade) / (T.land - T.shade) * who.march * Math.PI)) * 7 * m.px : 0;
         const body = (set, a = 1, off = 0) => { c.globalAlpha = a; c.imageSmoothingEnabled = !!who.fine; c.drawImage(set[lift], x0 + (off - who.mid + shiver) * s, m.ground - (who.feet + 6) * s - hop, 256 * s, 262 * s); if (who.chains) chains(set[0], x0 + (off - who.mid + shiver) * s, m.ground - who.feet * s, s, fall); c.imageSmoothingEnabled = false; c.globalAlpha = 1; };
         if (t < T.flash) {
-          if (come < 0.97 && !falls) { body(dark, 0.16, 46 * (1 - come) + 14); body(dark, 0.3, 24 * (1 - come) + 7); }
+          if (who.dash) { if (near < 0.97) { for (let k = 3; k; k--) body(dark, 0.3 - k * 0.07, (dashAt(near - k * 0.03) - dashAt(near)) * w / s); trail(near, s); } }
+          else if (come < 0.97 && !falls) { body(dark, 0.16, 46 * (1 - come) + 14); body(dark, 0.3, 24 * (1 - come) + 7); }
           body(dark);
         } else if (t < T.roar1) { body(calm); body(white, 1 - clamp((t - T.flash) / (T.roar1 - T.flash))); }
         else body(up ? loud : calm);
@@ -391,6 +413,7 @@ export async function bossIntro(id, opt = {}) {
         if (who.vents && t >= T.roar1) vents(t, s, shiver, roaring);
         if (who.halo && roaring) halo(t - (big ? T.roar2 : T.roar1), s, shiver);
         if (who.eyes && t >= T.flash) eyes(t, s, shiver, lift, roaring);
+        if (who.arcs && t >= T.flash) arcs(t, s, shiver, roaring);
         if (hit >= 0) fists((t - (big ? T.roar2 : T.roar1)) / BEAT, s, shiver);
         if (who.bursts && up) bursts(t, s, shiver);
         if (who.eclipse && t >= T.roar2) embers(t, s);
@@ -607,6 +630,31 @@ export async function bossIntro(id, opt = {}) {
       c.save(); c.globalCompositeOperation = 'lighter';
       for (let i = 0; i < 3; i++) { const p = t / 520 - i * 0.8; if (p < 0 || p > 1) continue; c.fillStyle = `rgba(255,190,80,${0.75 * (1 - p)})`; for (let j = 0; j < 110; j++) dot(j / 110 * Math.PI * 2, 1 + out(p) * 1.5, p < 0.4 ? 1.5 : 1); }
       for (let i = 0; i < 5; i++) for (let j = 0; j < 7; j++) { c.fillStyle = `rgba(255,240,170,${0.9 - j * 0.12})`; dot(t / 110 + i * Math.PI * 0.4 - j * 0.06, 1 + Math.sin(t / 30 + i * 2 + j) * 0.04, j < 2 ? 1.5 : 1); }
+      c.restore();
+    }
+    // Electricity from one point to another, in big pixels: a broken line that is never twice the same.
+    function spark(x0, y0, x1, y1, seed, q, wild, a) {
+      const n = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / q)), len = Math.hypot(x1 - x0, y1 - y0) || 1, nx = -(y1 - y0) / len, ny = (x1 - x0) / len, line = [];
+      for (let k = 0; k <= n; k++) { const p = k / n, j = k / 5, i = Math.floor(j), off = ((chance(seed + i) - 0.5) * (1 - j + i) + (chance(seed + i + 1) - 0.5) * (j - i)) * 2 * wild * Math.min(1, Math.sin(p * Math.PI) * 2); line.push([x0 + (x1 - x0) * p + nx * off, y0 + (y1 - y0) * p + ny * off]); }
+      c.fillStyle = `rgba(255,214,40,${a * 0.4})`; for (const [x, y] of line) c.fillRect(Math.round(x / q - 1) * q, Math.round(y / q - 1) * q, q * 3, q * 3);
+      c.fillStyle = `rgba(255,253,214,${a})`; for (const [x, y] of line) c.fillRect(Math.round(x / q) * q, Math.round(y / q) * q, q, q);
+    }
+    // Electricity around the body. Only now and then when it waits.
+    function arcs(t, s, lean, hot) {
+      const step = Math.floor(t / 70), slow = Math.floor(t / 350);
+      c.save(); c.globalCompositeOperation = 'lighter';
+      who.arcs[hot ? 1 : 0].forEach(([ax, ay, bx, by], i) => {
+        if (chance(i * 13 + (hot ? step : slow) * 7) > (hot ? 0.7 : 0.3)) return;
+        const X = (x) => w / 2 + (x - who.mid + lean) * s, Y = (y) => m.ground + (y - who.feet) * s;
+        spark(X(ax), Y(ay), X(bx), Y(by), i * 31 + step * 17, 1.5 * s, (hot ? 11 : 8) * s, hot ? 0.95 : 0.8);
+      });
+      c.restore();
+    }
+    // The lightning that the dash leaves behind.
+    function trail(near, s) {
+      const y = m.ground - (who.feet - 118) * s, from = DASH.filter(([at]) => at <= near).slice(-3);
+      c.save(); c.globalCompositeOperation = 'lighter';
+      from.forEach(([at, x], i) => { const [end, to] = DASH.find(([a]) => a > at) || [1, 0]; if (Math.abs(to - x) < 0.1) return; const a = Math.max(0, 1 - (near - at) / 0.26); for (let k = 0; k < 2; k++) spark(w / 2 + x * w, y + (k * 26 - 13) * s, w / 2 + (near >= end ? to : dashAt(near)) * w, y + (k * 12 - 6) * s, i * 40 + k * 90 + Math.floor(near * 16), 2 * s, 16 * s, a); });
       c.restore();
     }
     // Eyes that glow, slowly when he waits.

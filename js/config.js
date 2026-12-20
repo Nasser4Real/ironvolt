@@ -290,7 +290,7 @@ export const TUNING = {
   },
   // Who guards what. The first line that fits wins. ids: words in the name of the exercise, main: main muscle, category, type: type of boss.
   bosses: [
-    { id: 'couch', name: 'Captain Couch', type: 'comeback' }, { id: 'row', name: 'Barserker', ids: 'row$|^rowing$' }, { id: 'skipper', name: 'The Skipper', category: 'cardio' }, { id: 'snooze', name: 'Doctor Snooze', category: 'mobility' },
+    { id: 'couch', name: 'Captain Couch', type: 'comeback' }, { id: 'row', name: 'Barserker', ids: 'row$|^rowing$' }, { id: 'cardio', name: 'Regieleki', category: 'cardio' }, { id: 'snooze', name: 'Doctor Snooze', category: 'mobility' },
     { id: 'deadlift', name: 'Rust King', ids: 'deadlift' }, { id: 'squat', name: 'Squatzilla', ids: 'squat|leg-press|lunge' },
     { id: 'press', name: 'Sergeant Major Barbell', ids: 'pike|handstand|shoulder-press|overhead-press|(seated|standing)-dumbbell-press|push-press|landmine-press|wall-walk|arnold' }, { id: 'crab', name: 'Sergeant Crab', ids: 'push-up' },
     { id: 'pull', name: 'Grip Reaper', ids: 'pull-up|chin-up|pulldown|^(dead|active)-hang$' }, { id: 'dip', name: 'Dip Nukem', ids: '^(weighted-|chest-|assisted-|bench-|chair-)?dip$' },

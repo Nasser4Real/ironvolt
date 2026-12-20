@@ -997,14 +997,14 @@ const A = {
         if (n.w !== was && x === rest_[0]) toast(`${n.w > was ? 'Too light' : 'Too heavy'}. Next sets: ${fmtW(n.w)} × ${n.r}`);
         x.w = n.w; x.r = n.r;
       }
-      if (it.boss && (s.boss || it.boss.total)) {
+      if (it.boss && (s.boss || it.boss.total || e.type === 'cardio')) {
         const f = E.bossResult({ ...it, sets: it.sets.filter((x) => x.done) }), n = it.sets.filter((x) => x.boss).length;
         if (f.win) toast(`${it.boss.name} is defeated!`);
         else if (s.boss && n < E.T.boss.tries && it.sets.filter((x) => x.boss).every((x) => x.done)) {
           const again = { ...s, ...(it.boss.r ? { r: it.boss.r } : { s: it.boss.s }), w: it.boss.w ?? s.w, done: false, t: undefined, own: undefined };
           if (it.sets.length > n && !it.sets[+d.s + 1]?.done) it.sets.splice(+d.s + 1, 1, again); else it.sets.splice(+d.s + 1, 0, again); // the second try takes the place of a set
           toast('Not yet. Rest well: one try left.');
-        }
+        } else if (e.type === 'cardio') toast(`${it.boss.name} wins this time. It needed ${num(it.boss.s / 60, 0)} min.`);
       }
       const rest = E.schemeOf(it, e).rest;
       data.active.rest = rest && data.active.items.some((i) => i.sets.some((x) => !x.done)) ? { end: Date.now() + rest * 1000, total: rest * 1000 } : null;
@@ -1174,7 +1174,7 @@ const A = {
     }
     if (d.id === 'beep') return beep();
     if (d.id === 'dive') return dive(() => {}, data.settings.sound);
-    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5', press: 'OVERHEAD PRESS 50 KG X 5', pull: 'PULL-UP 8 REPS', dip: 'DIP 12 REPS', row: 'BARBELL ROW 70 KG X 8' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
+    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5', press: 'OVERHEAD PRESS 50 KG X 5', pull: 'PULL-UP 8 REPS', dip: 'DIP 12 REPS', row: 'BARBELL ROW 70 KG X 8', cardio: 'RUNNING 33 MIN' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
     if (d.id === 'weekbuild') return buildWeek(weekColors(), () => {}, data.settings.sound);
     if (d.id === 'arrow') { const t = dayOf(Date.now()); stack = [{ name: 'home' }]; data.seenDay = dayKey(Date.now()); arrowFrom = t ? t - 1 : 6; render(); return $('.board')?.scrollIntoView({ block: 'center' }); }
     const id = d.id.split(':')[1];

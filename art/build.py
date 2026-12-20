@@ -19,7 +19,7 @@ for i,n in (('squatzilla','squatzilla'),('squatzilla-roar','squatzilla-roar')):
     ys,xs=np.where(o[...,3]>0); print(n,'box',xs.min(),ys.min(),xs.max(),ys.max())
 # Drawings with pixels of several sizes: kept large (1000 x 1000). The shade file is the body without its glow.
 # The number: how far the war cry moves up, so that both poses stand on the same ground. Last: the calm pose has glowing parts.
-for n,up,glow in (('rustking',0,True),('benchkong',20,True),('sergeant',0,False),('reaper',0,False),('nukem',0,False),('barserker',0,False)):
+for n,up,glow in (('rustking',0,True),('benchkong',20,True),('sergeant',0,False),('reaper',0,False),('nukem',0,False),('barserker',0,False),('regieleki',0,False)):
     for f in (n,n+'-roar'):
         im=Image.open(D+f+'.webp').convert('RGBA').resize((1000,1000),Image.BOX); a=np.asarray(im).copy(); a[a[...,3]<6]=0
         if f!=n and up: a=np.roll(a,-up,0)

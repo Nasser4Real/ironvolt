@@ -24,6 +24,7 @@ export const SECTIONS = [
     ['bossintro:pull', 'Boss entrance: Grip Reaper', 'Pull-up. He falls on his chains, then the graveyard wakes up'],
     ['bossintro:dip', 'Boss entrance: Dip Nukem', 'Dip. He falls like a bomb, then the big explosion'],
     ['bossintro:row', 'Boss entrance: Barserker', 'Row. One cut of his sword, then the eclipse'],
+    ['bossintro:cardio', 'Boss entrance: Regieleki', 'Cardio. It dashes in like lightning, then the stadium lights up'],
     ['scene:all', 'Play all 6 in a row', 'Every cutscene, one after the other'],
     ['scene:level', 'Level up', 'A barbell is loaded, then lifted'],
     ['scene:skill', 'Skill unlocked', 'A padlock bursts open'],
@@ -51,6 +52,7 @@ export const SECTIONS = [
     ['bossPull', 'Fight Grip Reaper', 'The same with a pull-up'],
     ['bossDip', 'Fight Dip Nukem', 'The same with a dip'],
     ['bossRow', 'Fight Barserker', 'The same with a barbell row'],
+    ['bossCardio', 'Fight Regieleki', 'The same with a run'],
     ['bossWin', 'Beat the boss', 'The goal is reached'],
     ['bossLose', 'Lose against the boss', 'One rep is missing, twice'],
     ['runLost', 'Lose a run', 'Two workouts, then too many days off'],
@@ -151,11 +153,11 @@ export function simulate(id, app) {
     throw new Error('no boss in the next weeks');
   };
   // A workout of today with the boss of one exercise.
-  const duel = (ex) => {
+  const duel = (ex, type = 'reps') => {
     fakeHistory(E, d, 28, now); app.recalc();
     const W = d.workouts.find((w) => w.items.some((i) => i.ex === ex)), s = fakeSession(E, d, { workout: W, split: { id: null }, day: null, due: null }, Date.now());
     if (!app.state.ex[ex]) { s.end = now - 3 * DAY; s.start = s.end - 36e5; d.sessions.push(s); d.sessions.sort((x, y) => x.end - y.end); app.recalc(); }
-    return app.startLive({ workout: W, split: { id: null }, due: null, day: null }, 0, E.bossGoal({ ex, type: 'reps' }, d, app.state));
+    return app.startLive({ workout: W, split: { id: null }, due: null, day: null }, 0, E.bossGoal({ ex, type }, d, app.state));
   };
   switch (id) {
     case 'finish': return app.finish(addNext());
@@ -178,6 +180,7 @@ export function simulate(id, app) {
     case 'bossPull': return duel('pull-up');
     case 'bossDip': return duel('dip');
     case 'bossRow': return duel('barbell-row');
+    case 'bossCardio': return duel('running', 'endurance');
     case 'boss': { const n = toBoss(); return app.reset('overview', { workoutId: n.workout.id, split: n.split.id, due: n.due }); }
     case 'bossWin': toBoss(); return app.finish(addNext('win'));
     case 'bossLose': toBoss(); return app.finish(addNext('short'));

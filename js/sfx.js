@@ -22,6 +22,7 @@ const THROATS = {
   reaper: { pitch: [74, 122, 98, 46], flutter: [22, 30, 16, 0.4], mouth: [[[360, 640, 540, 320], 5, 1.8], [[760, 1060, 930, 660], 6, 1.4], [[2500, 3300, 3000, 2200], 5, 0.6]], air: 1.1, scream: [480, 1180, 940, 340], shriek: 0.24 },
   nukem: { pitch: [128, 226, 196, 104], flutter: [44, 58, 34, 0.26], mouth: [[[560, 900, 840, 480], 5, 1.9], [[1000, 1380, 1260, 900], 7, 1.6], [[2500, 2900, 2750, 2300], 6, 0.8]], air: 0.4, scream: [384, 678, 588, 312], shriek: 0.12 },
   barserker: { pitch: [58, 116, 94, 40], flutter: [30, 46, 24, 0.48], mouth: [[[300, 880, 760, 320], 4, 1.7], [[640, 1520, 1280, 640], 6, 1.4], [[2200, 3300, 3000, 1900], 5, 0.7]], air: 0.7, scream: [300, 880, 720, 240], shriek: 0.28 },
+  eleki: { pitch: [196, 392, 330, 160], flutter: [96, 128, 88, 0.36], mouth: [[[700, 1250, 1100, 620], 8, 1.8], [[1500, 2300, 2050, 1300], 10, 1.5], [[2900, 3600, 3400, 2600], 8, 0.8]], air: 0.18, scream: [784, 1568, 1320, 640], shriek: 0.16 },
 };
 
 export function stage(ctx, volume = 0.9) {
@@ -167,6 +168,20 @@ export function stage(ctx, volume = 0.9) {
       hiss(t, len, 'highpass', [[0, 3200]], 0.7, cut);
       for (let i = 0; i < len * 7; i++) { const d = t + Math.random() * len; hiss(d, 0.03, 'highpass', [[0, 1800]], 0.5, way(d, [[0, 0.0001], [0.001, 0.5 * power], [0.025, 0.0001]], { pan: i % 2 ? 0.7 : -0.7, wet: 0.5 })); }
     },
+    // One jump of lightning from one side to the other.
+    dash(at = 0, power = 1, pan = 0) {
+      const t = now(at); hiss(t, 0.17, 'bandpass', [[0, 700], [0.05, 5200], [0.16, 900]], 1.2, way(t, [[0, 0.0001], [0.03, 0.8 * power], [0.16, 0.0001]], { pan, wet: 0.4 }));
+      voice('sawtooth', t, 0.15, [[0, 240], [0.05, 2300], [0.14, 160]], dirt(way(t, [[0, 0.0001], [0.02, 0.14 * power], [0.14, 0.0001]], { pan: -pan, wet: 0.5 })));
+    },
+    // A machine that fills with power: notes that climb over a rising tone.
+    charge(at = 0, len = 1.2, power = 1) {
+      const t = now(at); voice('sawtooth', t, len, [[0, 110], [len * 0.9, 880], [len, 820]], dirt(way(t, [[0, 0.0001], [len * 0.8, 0.11 * power], [len, 0.0001]], { wet: 0.5 }), SOFT));
+      for (let i = 0; i < 12; i++) { const d = t + len * (i / 12) ** 0.8, f = 440 * 2 ** ([0, 4, 7, 12][i % 4] / 12 + Math.floor(i / 4) * 0.5); voice('square', d, 0.09, [[0, f]], way(d, [[0, 0.0001], [0.005, 0.1 * power], [0.085, 0.0001]], { pan: i % 2 ? 0.5 : -0.5, wet: 0.5 })); }
+    },
+    // A heart monitor.
+    beep(at = 0, power = 1) { const t = now(at); voice('sine', t, 0.11, [[0, 1046]], way(t, [[0, 0.0001], [0.006, 0.12 * power], [0.07, 0.1 * power], [0.105, 0.0001]], { wet: 0.35 })); },
+    // A high voltage line.
+    hum(at = 0, len = 2, power = 1) { const t = now(at), to = way(t, [[0, 0.0001], [len * 0.2, 0.07 * power], [len * 0.8, 0.07 * power], [len, 0.0001]], { wet: 0.2 }), d = dirt(to); voice('sawtooth', t, len, [[0, 100]], d); voice('sawtooth', t, len, [[0, 100.7]], d); voice('square', t, len, [[0, 400]], to); },
     // The whistle of a drill sergeant: two close, high notes with a small ball that rolls inside.
     whistle(at = 0, len = 0.4, power = 1) {
       const t = now(at), roll = ctx.createGain(), to = way(t, [[0, 0.0001], [0.02, 0.13 * power], [len * 0.8, 0.12 * power], [len, 0.0001]], { wet: 0.55 }); roll.gain.value = 0.6; roll.connect(to);
