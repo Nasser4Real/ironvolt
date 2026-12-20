@@ -121,7 +121,7 @@ const VOICES = {
     land: (play) => { play('zap', 0, 0.3, 1); play('thunder', 0, 0.6); },
     flash: (play) => { play('impact'); play('zap', 0.03, 0.25, 1); },
     cry: (play, len, big) => {
-      play('roar', 0, len, big ? 1.1 : 0.85, 'eleki'); play('zap', 0, big ? 1.1 : 0.4, big ? 1 : 0.7);
+      play('volt', 0, len, big ? 0.5 : 0.36, big); play('zap', 0, big ? 1.1 : 0.4, big ? 1 : 0.7);
       if (big) { play('thunder', 0, 0.9); play('charge', 0.05, 1.2, 1); play('thunder', 1.15, 0.6); }
     },
     idle: (play) => { for (let i = 0; i < 5; i++) play('beep', i * 0.912, 1); play('hum', 0, 4.2, 0.7); play('zap', 1.3, 0.14, 0.3); play('zap', 3.2, 0.2, 0.35); play('thunder', 2.5, 0.3); },
