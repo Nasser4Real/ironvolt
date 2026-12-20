@@ -2,7 +2,7 @@
 // /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
 import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, spread } from '../js/engine.js';
 import { fakeHistory, fakeSession } from '../js/dev.js';
-import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, DATA_VERSION } from '../js/store.js';
+import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION } from '../js/store.js';
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
 import { BODY } from '../js/body.js';
@@ -141,21 +141,51 @@ for (const [id, k] of Object.entries({ 'w-push': 'strength', 'w-fulla': 'strengt
 ok(E.kind({ items: [{ ex: 'plank' }, { ex: 'dead-bug' }] }) === 'core' && E.kind({ items: [] }) === 'strength' && E.kind({ kind: 'cardio', items: [{ ex: 'squat' }] }) === 'cardio', 'type: core, empty, by hand');
 
 // schedule: T0 is a Monday. Push Pull Legs is Mon Wed Fri, Running is Tue Sat.
+const locked = splits.map((s) => ({ ...s, fixed: true })), F = (sessions, more = {}) => D(sessions, { routines: locked, ...more }); // each workout on its day
 const at0 = (day) => T0 + day * DAY, names = (data, day) => E.planned(data, at0(day)).map((x) => x.workout.id).join();
-ok([0, 1, 2, 3, 4, 5, 6, 7].map((i) => names(D([]), i)).join('|') === 'w-push|w-run|w-pull||w-legs|w-cardio||w-push', 'each day has its workout');
-ok(E.week(D([]), at0(3)).flat().length === 5 && E.weekLength(D([])) === 5, 'week length');
+ok([0, 1, 2, 3, 4, 5, 6, 7].map((i) => names(F([]), i)).join('|') === 'w-push|w-run|w-pull||w-legs|w-cardio||w-push', 'each day has its workout');
+ok(E.week(F([]), at0(3)).flat().length === 5 && E.weekLength(F([])) === 5 && E.weekLength(D([])) === 5, 'week length');
 const nx = (data, day) => { const x = E.nextUp(data, at0(day)); return x && `${x.workout.id} ${x.inDays}`; };
 ok(nx(D([]), 0) === 'w-push 0', 'today first', nx(D([]), 0));
-ok(nx(D([]), 3) === 'w-legs 1', 'rest day: tomorrow', nx(D([]), 3));
+ok(nx(F([]), 3) === 'w-legs 1', 'rest day: tomorrow', nx(F([]), 3));
 ok(nx(D([]), 6) === 'w-push 1', 'Sunday: next Monday');
 const dueOn = (day, i, split, due = day) => S(day, b(80, 5), { slot: i, routineId: split, workoutId: 'x', due: dayKey(at0(due)), runLength: 5 });
 ok(nx(D([dueOn(0, 0, 'r-ppl')]), 0) === 'w-run 1', 'done today: next one');
-ok(nx(D([dueOn(1, 2, 'r-ppl', 2)]), 1) === 'w-run 0' && nx(D([dueOn(1, 2, 'r-ppl', 2), dueOn(1, 1, 'r-run')]), 1) === 'w-legs 3', 'done a day early is not asked again');
-ok(nx(D([dueOn(0, 0, 'r-ppl')]), 7) === 'w-push 0', 'a new week starts over');
+ok(nx(F([dueOn(1, 2, 'r-ppl', 2)]), 1) === 'w-run 0' && nx(F([dueOn(1, 2, 'r-ppl', 2), dueOn(1, 1, 'r-run')]), 1) === 'w-legs 3', 'done a day early is not asked again');
+ok(nx(F([dueOn(0, 0, 'r-ppl')]), 7) === 'w-push 0', 'a new week starts over');
 ok(E.planned(D([S(0, b(80, 5), { workoutId: 'w-push' })]), at0(0))[0].session && !E.planned(D([S(1, b(80, 5), { workoutId: 'w-push' })]), at0(0))[0].session, 'same workout on the same day counts');
 ok(E.nextUp(D([], { plan: [] })) === null && E.nextUp(D([], { plan: ['gone'] })) === null && E.weekLength(D([], { plan: [] })) === 0, 'no split');
 ok(E.planned(D([], { plan: ['r-ppl', 'r-home'] }), at0(0)).length === 2, 'two splits on one day');
-ok(E.nextUp(D([], { workouts: workouts.filter((w) => w.id !== 'w-push') }), at0(0)).workout.id === 'w-run', 'missing workout is skipped');
+ok(E.nextUp(F([], { workouts: workouts.filter((w) => w.id !== 'w-push') }), at0(0)).workout.id === 'w-run', 'missing workout is skipped');
+{ // flexible splits: Push Pull Legs on Mon Wed Fri, in order
+  const P = (...l) => D(l.map(([day, id]) => S(day, b(80, 5), { slot: day % 7, routineId: 'r-ppl', workoutId: 'w-' + id, due: dayKey(at0(day)) })), { plan: ['r-ppl'] }), wk = (d, day) => E.week(d, at0(day)).map(([p]) => (p ? p.workout.id.slice(2) + (p.session ? '!' : '') : '-')).join(' ');
+  ok(wk(P(), 0) === 'push - pull - legs - -' && wk(P(), 3) === '- - - - push - -', 'starts with the first workout on any day', [wk(P(), 0), wk(P(), 3)]);
+  ok(wk(P([0, 'push']), 2) === 'push! - pull - legs - -' && wk(P([0, 'push']), 3) === 'push! - - - pull - -' && wk(P([0, 'push']), 7) === 'pull - legs - push - -', 'a missed day moves the order', wk(P([0, 'push']), 3));
+  ok(wk(P([0, 'push'], [3, 'pull']), 3) === 'push! - - pull! legs - -' && nx(P([0, 'push'], [3, 'pull']), 5) === 'w-legs 2', 'Monday push, Thursday pull, next Monday legs', [wk(P([0, 'push'], [3, 'pull']), 3), nx(P([0, 'push'], [3, 'pull']), 5)]);
+  ok(wk(P([0, 'push'], [1, 'pull']), 1) === 'push! pull! - - legs - -' && nx(P([0, 'push'], [1, 'pull'], [2, 'legs']), 2) === 'w-push 5', 'done early: one training day less this week', wk(P([0, 'push'], [1, 'pull']), 1));
+  ok(nx(P([0, 'push'], [2, 'legs']), 2) === 'w-push 2' && nx(P([0, 'push'], [1, 'gone']), 1) === 'w-pull 3', 'another workout first: the order goes on from it', [nx(P([0, 'push'], [2, 'legs']), 2), nx(P([0, 'push'], [1, 'gone']), 1)]);
+  const two = P([0, 'push'], [2, 'pull']); two.routines = splits.map((s) => (s.id === 'r-ppl' ? { ...s, days: ['w-push', null, 'w-pull', null, null, null, null] } : s));
+  ok(nx(two, 4) === 'w-legs 3' && E.planIds(two).length === 3 && E.windows(E.planIds(two), workouts).quads === E.T.decay.holdDays, 'two days a week: legs are still planned', nx(two, 4));
+  ok(E.planned(P([0, 'push'], [0, 'pull']), at0(0)).length === 2 && nx({ ...P(), routines: splits.map((s) => ({ ...s, days: Array(7).fill(null) })) }, 0) === null, 'two in a day, and no day at all');
+  let d = P(), seq = ''; for (let i = 0; i < 60; i++) if (i % 5 === 0 || i % 7 === 3) { const p = E.nextUp(d, at0(i)); seq += p.workout.id[2]; d.sessions.push(S(i, b(80, 5), { routineId: 'r-ppl', workoutId: p.workout.id })); }
+  ok('pplpplpplpplpplpplpplppl'.startsWith(seq) && seq.length > 15 && d.sessions.every((s, i) => s.workoutId === ['w-push', 'w-pull', 'w-legs'][i % 3]), 'odd days never break the order', seq);
+  // the boss follows its workout when the day is missed
+  const x = P(); x.settings = { unit: 'kg', bodyweight: 80 }; x.calendar = {}; x.sessions = [[-7, 'push', 'bench-press'], [-5, 'pull', 'barbell-row'], [-3, 'legs', 'squat']].map(([day, id, ex]) => S(day, [[ex, 'heavy', R(80, 5, 5, 5, 5)]], { routineId: 'r-ppl', workoutId: 'w-' + id }));
+  E.prepareWeek(x, E.derive(x, at0(0)), at0(0)); const key = weekKey(at0(0)), boss = { ...x.calendar[key].boss }; x.calendar[key].boss = { ...boss, ex: 'bench-press', type: 'reps', from: undefined, workout: 'w-push', due: dayKey(at0(0)) };
+  ok(E.prepareWeek(x, E.derive(x, at0(1)), at0(1)) && x.calendar[key].boss.due === dayKey(at0(2)) && x.calendar[key].boss.workout === 'w-push' && !E.prepareWeek(x, E.derive(x, at0(1)), at0(1)), 'the boss moves with its workout', x.calendar[key].boss);
+  ok(E.bossFor(x, E.derive(x, at0(1)), 'w-push', dayKey(at0(2)), at0(1)), 'and waits there');
+  x.calendar[key].boss = { ...x.calendar[key].boss, ex: 'squat', workout: 'w-legs', due: dayKey(at0(4)) }; // on Friday, only Push is left this week
+  ok(E.prepareWeek(x, E.derive(x, at0(4)), at0(4)), 'another boss when its workout moved to next week'); const nb = x.calendar[key].boss;
+  ok((nb.due === dayKey(at0(4)) && nb.workout === 'w-push') || nb.due === '', 'it belongs to a workout of this week', nb); ok(!E.prepareWeek(x, E.derive(x, at0(4)), at0(4)), 'and stays the same after that');
+  for (let day = 0; day < 40; day++) { const t = at0(day), st = () => E.derive(x, t); E.prepareWeek(x, st(), t); const b_ = x.calendar[weekKey(t)]?.boss, f = st().week.fight, w = E.week(x, t).flat();
+    ok(!b_ || f || b_.due === '' || w.some((p) => p.due === b_.due && p.workout.id === b_.workout), 'the boss is on a real workout, day ' + day, b_);
+    if (day % 4 === 1) { const p = E.nextUp(x, t); x.sessions.push({ ...fakeSession(E, x, p, t), id: 'bb' + day }); } }
+}
+{ // version 5, and days of flexible splits
+  const r = (more) => ({ id: 'a', name: 'A', workouts: ['w-push', 'w-pull', 'w-legs'], ...more }), up = (s) => migrate({ ...freshData(E), v: 4, routines: [s] }, E).routines[0].fixed, week_ = (...l) => l.map((k) => (k ? ['w-push', 'w-pull', 'w-legs'][k - 1] : null));
+  ok(up(r({ days: week_(1, 0, 2, 0, 3, 0, 0) })) === false && up(r({ days: week_(2, 0, 3, 0, 1, 0, 0) })) === false && up(r({ days: week_(1, 0, 1, 0, 3, 0, 0) })) === true && up(r({ id: 'p-1', days: week_(1, 0, 0, 0, 0, 0, 0) })) === true && up(r({ days: week_(0, 0, 0, 0, 0, 0, 0) })) === false, 'weeks in order become flexible, others keep their days');
+  const s = r({ days: [true, true, false, true, true, false, false] }); refill(s); ok(s.days.join() === 'w-push,w-pull,,w-legs,w-push,,', 'refill', s.days); s.workouts = []; refill(s); ok(!s.days.some(Boolean), 'refill without workouts');
+}
 // a run goes over all the splits of the week
 const mix = [dueOn(0, 0, 'r-ppl'), dueOn(1, 1, 'r-run'), dueOn(2, 2, 'r-ppl')];
 ok(E.derive(D(mix), at0(2)).runs.length === 1 && E.derive(D(mix), at0(2)).run.sessions.length === 3, 'one run for two splits');
@@ -182,7 +212,21 @@ ok(E.derive(m2, T0).player.xp > 0, 'old sessions still give XP');
 // version 2 gets the new splits, once, without touching the rest
 const v2 = { ...freshData(E), v: 2 }; v2.routines = v2.routines.filter((r) => ['r-ppl', 'r-run'].includes(r.id)); v2.workouts = v2.workouts.filter((w) => !/^w-(pl|bb|ca[pu])/.test(w.id) || w.id === 'w-pls');
 const v3 = migrate(v2, E);
-ok(v3.v === 3 && v3.routines.map((r) => r.id).join() === 'r-ppl,r-run,r-pl,r-bb,r-cali' && new Set(v3.workouts.map((w) => w.id)).size === v3.workouts.length && v3.plan.join() === v2.plan.join(), 'version 2 to 3', v3.routines.map((r) => r.id));
+ok(v3.v === DATA_VERSION && v3.routines.map((r) => r.id).join() === 'r-ppl,r-run,r-pl,r-bb,r-cali' && new Set(v3.workouts.map((w) => w.id)).size === v3.workouts.length && v3.plan.join() === v2.plan.join(), 'version 2 to 3', v3.routines.map((r) => r.id));
+{ // version 4: abs or calves at the end of five ready-made workouts
+  const want = { 'w-legs': 'plank', 'w-fulla': 'standing-calf-raise', 'w-pls': 'standing-calf-raise', 'w-cap': 'calf-raise', 'w-home': 'calf-raise' };
+  const list = (d, id) => d.workouts.find((w) => w.id === id).items.map((i) => i.ex), before = (d) => ({ ...d, v: 3, workouts: d.workouts.map((w) => (want[w.id] ? { ...w, items: w.items.slice(0, -1) } : w)) });
+  for (const me of [null, { gear: ['gym'], experience: 'noob' }, { gear: ['gym'], experience: 'pro' }, { gear: [], experience: 'noob' }, { gear: [], experience: 'hacker' }]) {
+    const now = me ? applyPlan(freshData(E), ['bodybuilding'], 3, E, me) : freshData(E), up = migrate(before(now), E);
+    ok(up.v === DATA_VERSION && JSON.stringify(up.workouts.map((w) => w.items.map((i) => i.ex))) === JSON.stringify(now.workouts.map((w) => w.items.map((i) => i.ex))), 'version 3 to 4 gives the new lists ' + JSON.stringify(me), Object.keys(want).map((id) => [list(up, id), list(now, id)]));
+    for (const id in want) ok(new Set(list(now, id)).size === list(now, id).length, 'no exercise twice in ' + id + JSON.stringify(me), list(now, id));
+  }
+  const mine = before(freshData(E)), legs = mine.workouts.find((w) => w.id === 'w-legs'), full = mine.workouts.find((w) => w.id === 'w-fulla'); legs.items = legs.items.slice(1); full.items[0] = { ...full.items[0], sets: 5 }; full.name = 'My day';
+  const up = migrate(mine, E), f = up.workouts.find((w) => w.id === 'w-fulla');
+  ok(list(up, 'w-legs').join() === legs.items.map((i) => i.ex).join(), 'a workout with changed exercises is left alone', list(up, 'w-legs'));
+  ok(f.name === 'My day' && f.items[0].sets === 5 && f.items.at(-1).ex === 'standing-calf-raise', 'sets and name of the user are kept', f);
+  for (const r of freshData(E).routines.filter((r) => !/run|mob/.test(r.id))) { const t = E.tally(r.workouts.flatMap((id) => freshData(E).workouts.find((w) => w.id === id).items.map((i) => ({ ex: i.ex, planned: i.sets || 3, sets: [] }))), 'parts'); ok(t.abs?.planned >= 3 && t.calves?.planned >= 3, 'abs and calves in the split ' + r.name, [t.abs, t.calves]); }
+}
 ok(m2.routines.every((s) => s.workouts.length && s.days.every((x) => !x || m2.workouts.some((w) => w.id === x))), 'version 1 to 3 has no empty split');
 
 // suggested plans: every choice of one or two goals, 2 to 6 days
@@ -193,6 +237,12 @@ for (const g of choices) for (let n = 2; n <= 6; n++) {
   ok(p.every((x) => x.days.some(Boolean)) && new Set(p.map((x) => x.split)).size === p.length, 'no empty or double split ' + what, p);
   const full = applyPlan(freshData(E), g, n, E); ok(E.weekLength(full) === n && full.plan.length === p.length, 'plan applied ' + what);
 }
+// the exact days: all of them are used, nothing else, and the biggest part gets the most rest
+for (const g of choices) for (let m = 1; m < 128; m++) {
+  const days = [0, 1, 2, 3, 4, 5, 6].filter((i) => m >> i & 1), p = suggestPlan(g, days), used = [0, 1, 2, 3, 4, 5, 6].filter((i) => p.some((x) => x.days[i]));
+  ok(used.join() === days.join() && p.reduce((a, x) => a + x.days.filter(Boolean).length, 0) === days.length, 'chosen days ' + g.join('+') + ' ' + days, p);
+}
+ok(suggestPlan(['strength', 'cardio'], [0, 1, 2, 3, 4]).find((x) => x.split !== 'r-run').days.map((x) => (x ? 1 : 0)).join('') === '1010100', 'lifting gets the days with rest');
 const say = (g, n) => suggestPlan(g, n).map((x) => x.split + ' ' + x.days.join('')).join(' | ');
 ok(say(['strength'], 3) === 'r-full 1020100' && say(['strength'], 4) === 'r-ul 1201200', 'strength', say(['strength'], 4));
 ok(say(['powerlifting'], 3) === 'r-pl 1020300' && say(['strength', 'powerlifting'], 3) === 'r-pl 1020300', 'powerlifting first');
@@ -223,7 +273,7 @@ ok(first('noob', 'm') === 20 && first('pro', 'm') === 32.5 && first('hacker', 'm
 ok(first('pro', 'm', 'lateral-raise', 'highrep') === 2 && Math.abs(first('noob', 'm', 'squat', 'heavy', 'lb') / 0.45359237 - 45) < 0.01, 'first light weights', first('pro', 'm', 'lateral-raise', 'highrep'));
 const all = [...E.exercises.values()], stretch = all.filter((e) => e.category === 'mobility');
 ok(all.length > 200 && all.every((e) => e.main.length || stretch.includes(e)), 'every exercise has a main muscle', all.filter((e) => !e.main.length).map((e) => e.id));
-ok(all.every((e) => [...e.main, ...e.helps].every((p) => PARTS[p] || p === 'cardio') && new Set([...e.main, ...e.helps]).size === e.main.length + e.helps.length), 'known muscles, each one once');
+ok(all.every((e) => [...e.main, ...e.helps, ...e.minor].every((p) => PARTS[p] || p === 'cardio') && new Set([...e.main, ...e.helps, ...e.minor]).size === e.main.length + e.helps.length + e.minor.length), 'known muscles, each one once');
 ok(Object.entries(PARTS).every(([p, x]) => MUSCLES[x.bar] && all.some((e) => (x.helper ? e.helps : e.main).includes(p)) && (x.helper || all.some((e) => e.main.includes(p)))), 'every muscle is trained by an exercise');
 ok(PART_GROUPS.flatMap(([, l]) => l).sort().join() === Object.keys(PARTS).sort().join(), 'every muscle is on the Body page once');
 ok(['mf', 'mb', 'wf', 'wb'].every((v) => Object.keys(BODY[v]).every((p) => p === 'body' || PARTS[p])) && Object.keys(PARTS).every((p) => ['m', 'w'].every((s) => BODY[s + 'f'][p] || BODY[s + 'b'][p])), 'every muscle is drawn, man and woman');
@@ -234,9 +284,12 @@ const cuff = E.windows(['w-pull'], freshData(E).workouts); ok(cuff.teresmajor > 
 
 const rows = (day) => ({ id: 'row' + day, start: T0 + day * DAY, end: T0 + day * DAY, windows: cuff, items: [{ ex: 'seated-row', scheme: 'highrep', planned: 3, sets: Array.from({ length: 3 }, () => ({ w: 50, r: 12 })) }] });
 const rowing = E.derive({ ...freshData(E), sessions: [0, 5, 10, 15].map(rows) }, T0 + 16 * DAY).parts;
-ok(rowing.teresmajor.daysLeft > 0 && rowing.rotatorcuff.daysLeft > 0 && rowing.lats.daysLeft === rowing.teresmajor.daysLeft, 'muscles that only help stay trained with rows', [rowing.teresmajor, rowing.lats]);
+ok(rowing.teresmajor.daysLeft > 0 && rowing.lats.daysLeft === rowing.teresmajor.daysLeft, 'muscles that only help stay trained with rows', [rowing.teresmajor, rowing.lats]);
 const helps = (id, ...l) => l.every((p) => E.getEx(id).parts[p] === 0.5);
-ok(helps('squat', 'abs', 'calves') && helps('deadlift', 'abs', 'calves') && helps('pull-up', 'biceps'), 'helping muscles chosen by the user');
+const steady = (id, ...l) => l.every((p) => E.getEx(id).parts[p] === 0.25);
+ok(steady('squat', 'abs', 'calves') && steady('deadlift', 'abs', 'calves') && steady('leg-curl', 'calves') && helps('jump-squat', 'calves') && helps('glute-bridge-march', 'abs') && helps('pull-up', 'biceps'), 'abs and calves only steady squats, deadlifts and leg curls');
+ok(['squat', 'front-squat', 'goblet-squat', 'smith-machine-squat', 'belt-squat', 'landmine-squat', 'bodyweight-squat', 'banded-squat'].every((id) => E.getEx(id).parts.glutes === 1 && E.getEx(id).parts.quads === 1), 'glutes are a main muscle of the squats');
+ok([...E.exercises.values()].filter((e) => /deadlift|good-morning|pull-through/.test(e.id)).every((e) => e.parts.adductors === 0.5), 'adductors help every hip hinge');
 ok(['cable', 'side-lying', 'banded'].every((k) => { const e = E.getEx(k + '-external-rotation'); return e.main.join() === 'rotatorcuff' && !e.art; }) && E.getEx('squat').art, 'external rotations');
 // the 21 muscles: own levels, next to the groups
 const parted = (ex, sets = 4, more = {}) => ({ ...freshData(E), sessions: [{ id: 'p', start: T0 - 36e5, end: T0, items: [{ ex, scheme: E.getEx(ex).scheme, planned: sets, sets: Array.from({ length: sets }, () => ({ w: 20, r: 12 })) }], ...more }] });
@@ -252,6 +305,23 @@ const later = (w) => E.derive(parted('bicep-curl', 4, { windows: w }), T0 + 120 
 near(later(due16).xp, curl.parts.biceps.xp * 0.4, 'a planned muscle drops to the floor'); ok(later({ arms: 8 }).xp === curl.parts.biceps.xp, 'old workouts: holds');
 ok(E.derive(parted('bicep-curl'), T0).player.xp === curl.player.xp && Object.values(curl.muscles).reduce((x, m) => x + m.xp, 0) <= curl.player.xp, 'player XP comes from the groups only');
 ok(TIERS.every(([n], i) => tierOf(n) === TIERS[i] && (!i || tierOf(n - 1) === TIERS[i - 1])), 'color scale');
+{ // accessory muscles: a quarter of a set, never in the plan of the day
+  const day = (ex, by, n = 4) => E.tally([{ ex, planned: n, sets: [] }], by), gain = (ex, p) => E.derive(parted(ex), T0).results.p.partGains[p];
+  ok(E.getEx('lateral-raise').parts.uppertraps === 0.25 && E.getEx('barbell-row').parts.forearms === 0.25 && E.getEx('deadlift').parts.forearms === 0.5 && !E.getEx('leg-curl').parts.forearms, 'accessory muscles');
+  ok(!day('lateral-raise').back && !day('lateral-raise', 'parts').uppertraps && !day('barbell-row', 'parts').forearms, 'accessory muscles are not in the plan of the day');
+  const part = gain('lateral-raise', 'uppertraps') / gain('lateral-raise', 'sidedelt'); ok(part >= 0.25 && part < 0.27, 'an accessory muscle gets about a quarter (a bit more per set when a week has few)', part);
+  const pulls = { ...freshData(E), sessions: [0, 5, 10].map((k) => ({ id: 'q' + k, start: T0 + k * DAY - 36e5, end: T0 + k * DAY, windows: E.windows(['w-pull'], freshData(E).workouts), items: [{ ex: 'barbell-row', scheme: 'heavy', planned: 4, sets: R(60, 6, 6, 6, 6) }] })) }, arm = E.derive(pulls, T0 + 40 * DAY).parts.forearms;
+  ok(arm.xp > 0 && arm.daysLeft == null, 'no warning for a muscle that is only accessory', arm);
+  ok(E.windows(['w-pull'], freshData(E).workouts).forearms === null && all.every((e) => e.main.length || !e.minor.length), 'accessory work is never a planned muscle');
+  const b = day('overhead-press', 'bars'); ok(!b.shoulders && b.frontdelt.planned === 4 && b.sidedelt.planned === 2 && !b.arms && b.triceps.planned === 2, 'bars: shoulders and arms in their own muscles', b);
+  const c = day('seated-row', 'bars'); ok(!c.back && !c.teresmajor && c.lats.planned === 4 && c.lowertraps.planned === 4 && c.biceps.planned === 2 && c.brachioradialis.planned === 2 && !c.forearms && !c.triceps, 'bars: arms on a row', c);
+  ok(!day('barbell-row', 'bars').rotatorcuff && day('cable-external-rotation', 'bars').rotatorcuff.planned === 4, 'bars: the rotator cuff only when it is the target');
+  const l = day('squat', 'bars'); ok(!l.legs && l.quads.planned === 4 && l.glutes.planned === 4 && l.adductors.planned === 2 && !l.hamstrings && !l.core && !l.calves, 'bars: legs in their own muscles', l);
+  const pulls_ = all.filter((e) => !/cardio|mobility/.test(e.category) && /(^|-)(row|pulldown|pull-up|chin-up)$/.test(e.id)), flex = pulls_.filter((e) => e.parts.biceps);
+  ok(flex.length === 30 || flex.length === 31, 'pulling exercises', flex.length); ok(flex.every((e) => e.parts.brachioradialis >= 0.5), 'every pull bends the elbow with the brachioradialis too', flex.filter((e) => !(e.parts.brachioradialis >= 0.5)).map((e) => e.id));
+  ok(pulls_.every((e) => !e.parts.rotatorcuff || e.parts.rotatorcuff === 0.25) && E.getEx('face-pull').parts.rotatorcuff === 0.5, 'the rotator cuff only steadies a row');
+  const old = createEngine({}, [{ id: 'mine', name: 'Mine', type: 'weight', equipment: 'Other', main: ['chest'], helps: [], category: 'accessory', custom: true }]); ok(old.getEx('mine').parts.chest === 1 && old.getEx('mine').minor.length === 0, 'own exercises from before');
+}
 const tp = E.tally([{ ex: 'bicep-curl', planned: 3, sets: [{ done: true }, { done: false }] }], 'parts'); ok(tp.biceps.done === 1 && tp.biceps.planned === 3, 'muscles of the day', tp);
 
 // research rules for the levels of the muscles (RESEARCH.md)
@@ -316,6 +386,23 @@ ok(sug([S(0, [['lateral-raise', 'highrep', R(8, 20, 20, 20)]])], 'lateral-raise'
 const pu = sug([S(0, [['push-up', 'bodyweight', R(null, 15, 15, 15)]])], 'push-up', 'bodyweight', 3); ok(pu.aim.join() === '16,16,16' && E.nextVersion('push-up', D([])) === 'decline-push-up', 'push-ups: one more rep, or the harder version', pu.aim);
 ok(E.nextVersion('negative-pull-up', { profile: { gear: ['bars'] } }) === 'pull-up' && E.nextVersion('pistol-squat', D([])) === null && T_ladders(), 'harder version with the equipment');
 function T_ladders() { return TUNING.ladders.flat().every((id) => E.getEx(id)); }
+// the boss of a harder version: a real weight the first time, then one rep more than last time
+{
+  const KB = { ...KG, bodyweight: 75 }, goal = (ex, from, sessions, st = KB) => { const d = D(sessions, { settings: st }); return E.bossGoal({ ex, type: 'harder', from }, d, E.derive(d, T0 + 20 * DAY), T0 + 20 * DAY); };
+  const sixteen = (ex) => S(0, [[ex, 'bodyweight', R(null, 16, 15, 14)]]), est = (w, r) => (75 + w) * (1 + r / 30);
+  for (const [to, from] of [['weighted-pull-up', 'pull-up'], ['weighted-chin-up', 'chin-up'], ['weighted-dip', 'dip']]) {
+    const g = goal(to, from, [sixteen(from)]);
+    ok(g.w === 17.5 && g.r === 3 && est(g.w, g.r) <= est(0, 16) * 0.9, 'first weighted boss ' + to, g);
+    ok(E.nextVersion(from, { profile: { gear: ['bars'] } }) === to, 'next version of ' + from);
+    const again = goal(to, from, [sixteen(from), S(7, [[to, 'heavy', R(17.5, 3)]])]); ok(again.w === 17.5 && again.r === 4, 'one more rep after a win ' + to, again);
+    const lost = goal(to, from, [sixteen(from), S(7, [[to, 'heavy', R(17.5, 1)]])]); ok(lost.r === 2, 'easier after a loss ' + to, lost);
+  }
+  ok(goal('weighted-pull-up', 'pull-up', [sixteen('pull-up')], KG).w === 2.5, 'weighted boss without a body weight: the smallest one');
+  const lb = goal('weighted-dip', 'dip', [sixteen('dip')], { unit: 'lb', bodyweight: 75 }).w / LB; near(lb, 40, 'weighted boss in pounds'); // 19.1 kg = 42 lb
+  ok(goal('decline-push-up', 'push-up', [sixteen('push-up')]).r === 3 && goal('decline-push-up', 'push-up', [sixteen('push-up')]).w === undefined, 'harder version without weight');
+  const it = E.addBoss([], { ex: 'weighted-dip', w: 17.5, r: 3, type: 'harder' }, {}, KB), [w1, w2, b] = it.sets;
+  ok(it.sets.length === 3 && w1.warm && w1.w === 0 && w2.warm && w2.w === 10 && w2.r === 3 && b.boss && b.w === 17.5, 'warm-up before a weighted dip boss', it.sets);
+}
 // programs
 const prog = (kind, n, sets, extra = {}) => ({ programs: [{ id: 'P', kind, ex: 'bench-press', max: 90, unit: 'kg', start: T0, ...extra }], list: Array.from({ length: n }, (_, i) => { const x = S(i * (kind === 'five31' ? 7 : 2), [['bench-press', kind, sets(i)]]); x.items[0].program = 'P'; return x; }) });
 const day_ = (p, at) => E.suggest('bench-press', { scheme: 'heavy' }, E.derive(D(p.list, { programs: p.programs }), T0 + at * DAY), KG, T0 + at * DAY);

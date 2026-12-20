@@ -82,13 +82,15 @@ export const KINDS = {
 
 // The studies behind the numbers marked [1] to [9] are in RESEARCH.md.
 export const TUNING = {
+  splitBars: ['back', 'shoulders', 'arms', 'legs'], // groups shown as their own muscles in the plan of the day. Muscles marked `helper` only when they are the main one
   // ---- XP ------------------------------------------------------------------
   xp: {
     perSet: 10,            // one good set on the main muscle
     perCardioMinute: 2.5,  // one minute of cardio
     maxCardioMinutes: 120, // per exercise, so a typo cannot give 50 levels
     primaryShare: 1,       // share of set XP for the main muscle
-    secondaryShare: 0.5,   // share for each helping muscle [1]
+    secondaryShare: 0.5,   // share for each secondary muscle (helps) [1]
+    accessoryShare: 0.25,  // share for each accessory muscle (minor): it only holds still. A choice, not from a study. Never in the plan of the day
     minEffort: 0.25,       // a set far below the target reps still gives this share
     softCapSets: 11,       // sets per muscle in one session before XP slows down [2]
     softCapMult: 0.5,
@@ -201,6 +203,7 @@ export const TUNING = {
   ladders: [
     ['wall-push-up', 'knee-push-up', 'incline-push-up', 'push-up', 'decline-push-up', 'archer-push-up', 'weighted-push-up'],
     ['negative-pull-up', 'assisted-pull-up', 'pull-up', 'weighted-pull-up'],
+    ['assisted-chin-up', 'chin-up', 'weighted-chin-up'],
     ['bodyweight-squat', 'forward-lunge', 'assisted-pistol-squat', 'pistol-squat'],
     ['pike-push-up', 'feet-elevated-pike-push-up', 'wall-handstand-push-up', 'handstand-push-up'],
     ['bench-dip', 'assisted-dip', 'dip', 'weighted-dip'],
@@ -280,7 +283,7 @@ export const TUNING = {
     stale: 21,             // days without a record before a volume boss
     volume: 1, volumeStep: 0.04, // volume: one more set, with this share of your usual reps in each
     long: 1.1, longStep: 0.05, // endurance: share of your last time
-    harderAt: 15, harderReps: 3, // a harder version: 3 reps, one more per notch
+    harderAt: 15, harderReps: 3, harderSafe: 0.9, // a harder version, from 15 reps: 3 reps the first time, then one more than last time. First extra weight: from this share of the one-rep max
     away: 21,              // days without an exercise before a revanche
     notch: { win: 1, loss: -2, most: 6 }, // the difficulty follows your results
     classics: ['bench-press', 'squat', 'deadlift', 'overhead-press', 'barbell-row', 'pull-up', 'dip', 'push-up', 'chin-up', 'lat-pulldown', 'running', 'weighted-pull-up', 'weighted-dip'],
@@ -340,26 +343,27 @@ export const TUNING = {
 export const STARTER_WORKOUTS = [
   { id: 'w-push',  name: 'Push',           items: ['bench-press', 'overhead-press', ['incline-dumbbell-press', 'highrep'], 'lateral-raise', 'tricep-pushdown'] },
   { id: 'w-pull',  name: 'Pull',           items: ['barbell-row', 'lat-pulldown', 'seated-row', 'face-pull', 'bicep-curl'] },
-  { id: 'w-legs',  name: 'Legs',           items: ['squat', ['romanian-deadlift', 'highrep'], 'leg-press', 'leg-curl', 'standing-calf-raise'] },
+  { id: 'w-legs',  name: 'Legs',           items: ['squat', ['romanian-deadlift', 'highrep'], 'leg-press', 'leg-curl', 'standing-calf-raise', 'plank'] },
   { id: 'w-cardio',name: 'Cardio + Core',  items: ['running', 'plank', 'dead-bug', 'side-plank', 'hamstring-stretch'] },
   { id: 'w-run',   name: 'Easy Run',       items: ['running', 'kneeling-hip-flexor-stretch', 'hamstring-stretch'] },
   { id: 'w-upper', name: 'Upper Body',     items: ['bench-press', 'barbell-row', ['seated-dumbbell-press', 'highrep'], 'lat-pulldown', 'bicep-curl', 'tricep-pushdown'] },
   { id: 'w-lower', name: 'Lower Body',     items: ['squat', ['hip-thrust', 'highrep'], 'bulgarian-split-squat', 'leg-curl', 'standing-calf-raise', 'plank'] },
-  { id: 'w-fulla', name: 'Full Body A',    items: ['squat', 'bench-press', 'seated-row', 'lateral-raise', 'plank'] },
+  { id: 'w-fulla', name: 'Full Body A',    items: ['squat', 'bench-press', 'seated-row', 'lateral-raise', 'plank', 'standing-calf-raise'] },
   { id: 'w-fullb', name: 'Full Body B',    items: ['deadlift', 'overhead-press', 'lat-pulldown', 'walking-lunge', 'dead-bug'] },
-  { id: 'w-home',  name: 'Home, No Gear',  items: ['push-up', 'bodyweight-squat', 'reverse-snow-angel', 'glute-bridge', 'pike-push-up', 'plank'] },
-  { id: 'w-pls',   name: 'Squat Day',       items: ['squat', ['leg-press', 'highrep'], 'leg-curl', 'hanging-leg-raise'] },
+  { id: 'w-home',  name: 'Home, No Gear',  items: ['push-up', 'bodyweight-squat', 'reverse-snow-angel', 'glute-bridge', 'pike-push-up', 'plank', 'calf-raise'] },
+  { id: 'w-pls',   name: 'Squat Day',       items: ['squat', ['leg-press', 'highrep'], 'leg-curl', 'hanging-leg-raise', 'standing-calf-raise'] },
   { id: 'w-plb',   name: 'Bench Day',       items: ['bench-press', 'close-grip-bench-press', 'barbell-row', 'tricep-pushdown', 'face-pull'] },
   { id: 'w-pld',   name: 'Deadlift Day',    items: ['deadlift', ['romanian-deadlift', 'highrep'], 'lat-pulldown', 'plank'] },
   { id: 'w-bbc',   name: 'Chest + Triceps', items: [['bench-press', 'highrep'], ['incline-dumbbell-press', 'highrep'], 'cable-fly', 'tricep-pushdown', 'overhead-tricep-extension'] },
   { id: 'w-bbb',   name: 'Back + Biceps',   items: ['lat-pulldown', ['barbell-row', 'highrep'], 'seated-row', 'bicep-curl', 'hammer-curl'] },
   { id: 'w-bbl',   name: 'Leg Day',         items: [['squat', 'highrep'], ['leg-press', 'highrep'], 'leg-extension', 'leg-curl', 'standing-calf-raise'] },
   { id: 'w-bbs',   name: 'Shoulders + Abs', items: ['seated-dumbbell-press', 'lateral-raise', 'rear-delt-fly', 'cable-crunch', 'hanging-leg-raise'] },
-  { id: 'w-cap',   name: 'Push + Legs',     items: ['push-up', 'dip', 'pike-push-up', 'bodyweight-squat', 'forward-lunge'] },
+  { id: 'w-cap',   name: 'Push + Legs',     items: ['push-up', 'dip', 'pike-push-up', 'bodyweight-squat', 'forward-lunge', 'calf-raise'] },
   { id: 'w-cau',   name: 'Pull + Core',     items: ['pull-up', 'chin-up', 'inverted-row', 'hanging-leg-raise', 'plank'] },
   { id: 'w-mob',   name: 'Mobility',       items: ['worlds-greatest-stretch', 'cat-cow-stretch', 'kneeling-hip-flexor-stretch', 'hamstring-stretch', 'childs-pose', 'bird-dog'] },
 ];
 // A split is a folder of workouts, with the workout of each day from Monday to Sunday (0 = rest, 1 = first workout...).
+// Splits are flexible: the workouts follow their order on the days the user trains. With fixed: true, each workout stays on its day.
 export const STARTER_SPLITS = [
   { id: 'r-ppl',  name: 'Push Pull Legs',   workouts: ['w-push', 'w-pull', 'w-legs'], days: [1, 0, 2, 0, 3, 0, 0] },
   { id: 'r-ul',   name: 'Upper / Lower',    workouts: ['w-upper', 'w-lower'],         days: [1, 2, 0, 1, 2, 0, 0] },

@@ -32,6 +32,7 @@ export function dayKey(t) {
 export const dayOf = (t) => (new Date(t).getDay() + 6) % 7; // 0 = Monday
 export const shiftDay = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
 // Days of the week for n workouts, with rest in between when possible.
+const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
 export const spread = (n) => [[], [0], [0, 3], [0, 2, 4], [0, 1, 3, 4], [0, 1, 2, 4, 5], [0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5, 6]][Math.min(7, n)];
 // Midnight after t. The hold of a level counts whole days: training later in the day than last week costs nothing.
 const dayEnd = (t) => { const d = new Date(t); d.setHours(24, 0, 0, 0); return d.getTime(); };
@@ -77,13 +78,13 @@ export function createEngine(overrides = {}, custom = []) {
   // ---------- exercises ----------
   const exercises = new Map();
   for (const row of [...EXERCISES, ...custom]) {
-    const { main = BROAD[row.primary] || [String(row.primary).toLowerCase()], helps = [] } = row, raw = { ...row, main, helps };
+    const { main = BROAD[row.primary] || [String(row.primary).toLowerCase()], helps = [], minor = [] } = row, raw = { ...row, main, helps, minor };
     const o = T.exercises[raw.id] || {};
     const category = T.categories[o.category || raw.category] ? o.category || raw.category : 'accessory';
     const cat = T.categories[category];
     // parts: share of each muscle of the drawing. muscles: the same for their groups.
     const parts = {}, groups = {};
-    for (const [names, share] of [[main, cat.cardio ? cat.otherShare : T.xp.primaryShare], [helps, cat.cardio ? cat.otherShare : T.xp.secondaryShare]]) for (const p of names) {
+    for (const [names, share] of [[main, cat.cardio ? cat.otherShare : T.xp.primaryShare], [helps, cat.cardio ? cat.otherShare : T.xp.secondaryShare], [minor, cat.cardio ? 0 : T.xp.accessoryShare]]) if (share > 0) for (const p of names) {
       const bar = PARTS[p]?.bar || p;
       if (PARTS[p]) parts[p] = Math.max(parts[p] || 0, share);
       if (MUSCLES[bar]) groups[bar] = Math.max(groups[bar] || 0, share);
@@ -192,22 +193,45 @@ export function createEngine(overrides = {}, custom = []) {
     return w.kind in n ? w.kind : n[best] ? best : 'strength';
   }
   const followed = (data) => data.plan.map((id) => data.routines.find((r) => r.id === id)).filter(Boolean);
-  // Workouts planned on the day of t, with the session that did it.
-  function planned(data, t, splits = followed(data)) {
+  const madeOf = (data, split) => split.workouts.map((id) => data.workouts.find((w) => w.id === id)).filter(Boolean);
+  // A flexible split (not fixed): its days only say when the user trains. The workouts follow their order, so the next one depends on the last one done.
+  // A day without training moves the order, it never skips a workout. A workout done early takes the place of the next training day of that week.
+  function inOrder(data, split, t, now) {
+    const list = madeOf(data, split), day = dayOf(t), due = dayKey(t), from = dayStart(t), today = dayStart(now);
+    if (!list.length) return [];
+    const mine = data.sessions.filter((s) => (s.routineId ? s.routineId === split.id : list.some((w) => w.id === s.workoutId)) && s.end < dayEnd(now));
+    const did = mine.filter((s) => s.end >= from && s.end < dayEnd(t)).flatMap((session) => { const workout = list.find((w) => w.id === session.workoutId); return workout ? [{ split, workout, day, due, session }] : []; });
+    if (did.length || from < today || !split.days[day]) return did;
+    const last = mine.filter((s) => list.some((w) => w.id === s.workoutId)).reduce((a, s) => (!a || s.end > a.end ? s : a), null), doneToday = last?.end >= today, monday = weekStart(now), size = split.days.filter(Boolean).length;
+    let n = 1 + (last ? list.findIndex((w) => w.id === last.workoutId) : -1);
+    for (let start = monday; start <= from; start = shiftDay(start, 7)) {
+      let open = split.days.flatMap((x, i) => (x && shiftDay(start, i) >= (doneToday ? dayEnd(now) : today) ? [i] : []));
+      if (start === monday) { const left = Math.max(0, size - mine.filter((s) => s.end >= monday).length); open = left ? open.slice(-left) : []; }
+      for (const i of open) { if (dayKey(shiftDay(start, i)) === due) return [{ split, workout: list[n % list.length], day, due, session: undefined }]; n++; }
+    }
+    return [];
+  }
+  // Workouts planned on the day of t, with the session that did it. now: the day it is looked at from.
+  function planned(data, t, splits = followed(data), now = t) {
     const day = dayOf(t), due = dayKey(t);
     return splits.flatMap((split) => {
+      if (!split.fixed) return inOrder(data, split, t, now);
       const workout = split.days[day] && data.workouts.find((w) => w.id === split.days[day]);
       if (!workout) return [];
       const session = data.sessions.find((s) => (s.due ? s.due === due && s.routineId === split.id : s.workoutId === workout.id && dayKey(s.end) === due));
       return [{ split, workout, day, due, session }];
     });
   }
-  const week = (data, now = Date.now(), splits) => Array.from({ length: 7 }, (_, i) => planned(data, shiftDay(weekStart(now), i), splits));
-  const weekLength = (data) => week(data).flat().length;
+  const week = (data, now = Date.now(), splits) => Array.from({ length: 7 }, (_, i) => planned(data, shiftDay(weekStart(now), i), splits, now));
+  // A normal week of the plan, whatever was done or missed: 7 lists.
+  const typical = (data, splits = followed(data)) => Array.from({ length: 7 }, (_, day) => splits.flatMap((split) => { const workout = split.days[day] && data.workouts.find((w) => w.id === split.days[day]); return workout ? [{ split, workout, day }] : []; }));
+  const weekLength = (data) => typical(data).flat().length;
+  // Every workout (ids) that comes up in the plan, even if it does not fit in each week.
+  const planIds = (data) => [...new Set(followed(data).flatMap((s) => (s.fixed ? s.days.filter(Boolean) : s.days.some(Boolean) ? s.workouts : [])))];
   // First planned workout not done yet, from today on.
   function nextUp(data, now = Date.now()) {
     for (let i = 0; i < 14; i++) {
-      const hit = planned(data, shiftDay(now, i)).find((p) => !p.session);
+      const hit = planned(data, shiftDay(now, i), undefined, now).find((p) => !p.session);
       if (hit) return { ...hit, inDays: i };
     }
     return null;
@@ -673,7 +697,7 @@ export function createEngine(overrides = {}, custom = []) {
     const P = T.programs[kind], e = getEx(exId), hist = state.ex[exId]?.history || [], max = reference(e, hist, [], data.settings.bodyweight), bw = data.settings.bodyweight, need = P.least?.[exId]?.[data.profile?.sex === 'f' ? 'f' : 'm'], notes = [];
     if (need && bw && max < need * bw) notes.push('weak');
     if (P.least && data.profile?.experience !== 'hacker' && !(state.sessions[0] && now - state.sessions[0].end > 365 * DAY)) notes.push('young');
-    return { max, training: P.of * max, notes, days: week(data, now).flat().filter((p) => p.workout.items.some((i) => i.ex === exId)).length, need: need && bw ? need * bw : null };
+    return { max, training: P.of * max, notes, days: typical(data).flat().filter((p) => p.workout.items.some((i) => i.ex === exId)).length, need: need && bw ? need * bw : null };
   }
 
   // ---------- bosses ----------
@@ -694,10 +718,16 @@ export function createEngine(overrides = {}, custom = []) {
   }
   // The exact goal today, from the last workouts. null if it cannot be set.
   function bossGoal(boss, data, state, now = Date.now()) {
-    const B = T.boss, S = data.settings, { ex: id, type } = boss, e = getEx(id), x = state.ex[id], lv = (type === 'harder' ? state.ex[boss.from] : x)?.notch || 0, hist = x?.history || [], who = bossOf(id, type);
+    const B = T.boss, S = data.settings, { ex: id, type } = boss, e = getEx(id), x = state.ex[id], lv = x?.notch || 0, hist = x?.history || [], who = bossOf(id, type);
     if (!e || !who) return null;
     const out = { id: who.id, name: who.name, type, ex: id }, u = unitKg(S.unit), grid = step(e, 'any', S) * u, weighted = ['weight', 'assist', 'carry'].includes(e.type);
-    if (type === 'harder') return { ...out, ...(e.type === 'weight' ? { w: grid } : {}), r: B.harderReps + lv };
+    if (type === 'harder') {
+      if (hist.length) { const l = lastWork(hist); return { ...out, ...(e.type === 'weight' ? { w: Math.max(grid, l.w || 0) } : {}), r: Math.max(...l.sets.map((s) => s.r || 0)) + 1 }; }
+      if (e.type !== 'weight') return { ...out, r: B.harderReps };
+      // The first time with extra weight: the one-rep max of body and weight together, from the reps without weight.
+      const reps = reference(getEx(boss.from), state.ex[boss.from]?.history, [], S.bodyweight), load = bodyLoad(e, S.bodyweight), extra = e1rm(0, reps, e, S.bodyweight) * B.harderSafe / (1 + B.harderReps / 30) - load;
+      return { ...out, w: Math.max(grid, Math.floor(extra / grid + 1e-6) * grid), r: B.harderReps };
+    }
     if (!hist.length) return null;
     const { h, w, sets } = lastWork(hist), scheme = schemeOf({ scheme: h.scheme }, e), W = weighted ? w : undefined, top = Math.max(...sets.map((s) => s.r || 0)), sec = Math.max(...sets.map((s) => s.s || 0));
     if (type === 'test') {
@@ -714,7 +744,7 @@ export function createEngine(overrides = {}, custom = []) {
   }
   // One boss for the workouts left this week: [type, exercise, place]. Never something the user does not train.
   function chooseBoss(data, state, now) {
-    const B = T.boss, left = week(data, now).flat().filter((p) => !p.session && p.due >= dayKey(now)), plan_ = week(data, now).flat(), inPlan = new Set(plan_.flatMap((p) => p.workout.items.map((i) => i.ex)));
+    const B = T.boss, left = week(data, now).flat().filter((p) => !p.session && p.due >= dayKey(now)), plan_ = typical(data).flat(), inPlan = new Set(plan_.flatMap((p) => p.workout.items.map((i) => i.ex)));
     const old = Object.entries(data.calendar || {}).filter(([k]) => k < weekKey(now)).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, c]) => c.boss).filter(Boolean), pool = [];
     const add_ = (p, type, ex, more = {}) => {
       const weight = B.weights[type] * (B.classics.includes(more.from || ex) ? B.classic : 1) * (old[0]?.ex === ex ? 0.2 : old[1]?.ex === ex ? 0.5 : 1) * (old[0]?.type === type ? 0.5 : 1), b = { ex, type, ...more, due: p.due, workout: p.workout.id };
@@ -753,7 +783,7 @@ export function createEngine(overrides = {}, custom = []) {
     const ok = workoutId === b.workout && due === b.due || (b.due < dayKey(now) || !week(data, now).flat().some((p) => p.due === b.due && !p.session)) && weekKey(now) === weekKey(new Date(`${due}T12:00`)) && data.workouts.find((w) => w.id === workoutId)?.items.some((i) => i.ex === (b.from || b.ex));
     return ok ? bossGoal(b, data, state, now) : null;
   }
-  // Puts the boss in the sets of a workout. blank: what every new set needs. warm: adds two lighter sets first.
+  // Puts the boss in the sets of a workout. blank: what every new set needs. warm: adds two lighter sets first. Pull-ups and dips: one without weight, one with half of it.
   function addBoss(items, goal, blank = {}, warm = null) {
     const set = (more) => JSON.parse(JSON.stringify({ ...blank, w: goal.w, ...more })), e = getEx(goal.ex);
     let it = items.find((i) => i.ex === goal.ex);
@@ -762,9 +792,9 @@ export function createEngine(overrides = {}, custom = []) {
     if (goal.total) it.sets = Array.from({ length: goal.sets }, (_, i) => set({ r: Math.floor(goal.total / goal.sets) + (i < goal.total % goal.sets ? 1 : 0) }));
     else if (e.type === 'cardio') it.sets[0] = { ...(it.sets[0] || blank), s: goal.s };
     else it.sets.splice(0, 1, set({ ...(goal.r ? { r: goal.r } : { s: goal.s }), boss: true }));
-    if (warm && e.type === 'weight' && e.equipment !== 'Bodyweight' && goal.w > 0) {
-      const grid = step(e, 'any', warm) * unitKg(warm.unit), least_ = e.equipment === 'Barbell' ? T.start.bar[warm.unit] * unitKg(warm.unit) : grid;
-      it.sets.unshift(...[[0.5, 8], [0.75, 4]].map(([share, r]) => ({ ...blank, w: Math.min(goal.w, Math.max(least_, Math.round(goal.w * share / grid) * grid)), r, warm: true })));
+    if (warm && e.type === 'weight' && goal.w > 0) {
+      const body = e.equipment === 'Bodyweight', grid = step(e, 'any', warm) * unitKg(warm.unit), least_ = body ? 0 : e.equipment === 'Barbell' ? T.start.bar[warm.unit] * unitKg(warm.unit) : grid;
+      it.sets.unshift(...(body ? [[0, 5], [0.5, 3]] : [[0.5, 8], [0.75, 4]]).map(([share, r]) => ({ ...blank, w: Math.min(goal.w, Math.max(least_, Math.round(goal.w * share / grid) * grid)), r, warm: true })));
     }
     return it;
   }
@@ -773,20 +803,31 @@ export function createEngine(overrides = {}, custom = []) {
   // Returns true when data.calendar changed. Call it when the app opens and when the plan changes.
   function prepareWeek(data, state, now = Date.now()) {
     const key = weekKey(now), plan_ = week(data, now).flat(), had = data.calendar?.[key];
-    const sig = JSON.stringify([plan_.map((p) => [p.due, p.split.id, p.workout.id, p.workout.items.map((i) => [i.ex, i.sets, i.scheme])]), gearOf(data)]);
-    if (had?.sig === sig || (!plan_.length && !had)) return false;
-    const fought = state.week.fight, keep = had?.boss && (fought || plan_.some((p) => p.due === had.boss.due && p.workout.id === had.boss.workout && (had.boss.type === 'revanche' || p.workout.items.some((i) => i.ex === (had.boss.from || had.boss.ex)))));
+    const usual = typical(data).flat(), sig = JSON.stringify([usual.map((p) => [p.day, p.split.id, p.workout.id, p.workout.items.map((i) => [i.ex, i.sets, i.scheme])]), followed(data).map((s) => [s.id, !!s.fixed, s.workouts]), gearOf(data)]);
+    // The boss stays with its workout. In a flexible split, it moves with it when a day is missed or done early. If the workout moved to next week, another boss comes.
+    // due '': no day left for it, so the next workout with the exercise takes it.
+    const stays = (b) => {
+      const has = (w) => w.id === b.workout && (b.type === 'revanche' || w.items.some((i) => i.ex === (b.from || b.ex))), hosts = plan_.filter((p) => has(p.workout)), next = hosts.find((p) => !p.split.fixed && !p.session);
+      return hosts.some((p) => p.due === b.due) ? b : next ? { ...b, due: next.due } : hosts.some((p) => !p.split.fixed) ? { ...b, due: '' } : followed(data).some((s) => !s.fixed && madeOf(data, s).some(has)) ? chooseBoss(data, state, now) || { ...b, due: '' } : null;
+    };
+    if (had?.sig === sig) {
+      const b = had.boss && !state.week.fight && stays(had.boss);
+      if (!b || JSON.stringify(b) === JSON.stringify(had.boss)) return false;
+      had.boss = b; return true;
+    }
+    if (!usual.length && !had) return false;
+    const keep = had?.boss && (state.week.fight ? had.boss : stays(had.boss));
     const quests = weekQuests(data, state, now, plan_), done = new Set(state.week.quests.filter((q) => q.done).map((q) => q.id));
     (data.calendar ||= {})[key] = {
-      sig, boss: plan_.length ? (keep ? had.boss : chooseBoss(data, state, now)) : null,
-      quests: !had ? quests : plan_.length ? quests.map((q) => { const was = had.quests.find((x) => x.id === q.id); return was && (done.has(q.id) || q.id !== 'plan') ? was : q; }) : had.quests.filter((q) => done.has(q.id)),
+      sig, boss: usual.length ? keep || chooseBoss(data, state, now) : null,
+      quests: !had ? quests : usual.length ? quests.map((q) => { const was = had.quests.find((x) => x.id === q.id); return was && (done.has(q.id) || q.id !== 'plan') ? was : q; }) : had.quests.filter((q) => done.has(q.id)),
     };
     return true;
   }
   const setsOf = (i) => i.sets || schemeOf(i, getEx(i.ex)).sets;
   function weekQuests(data, state, now, plan_) {
     const Q = T.quests, rnd = seeded('quests' + weekKey(now)), gear = gearOf(data), any = (l) => l[Math.floor(rnd() * l.length)], s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-    const left = plan_.filter((p) => !p.session && p.due >= dayKey(now)), items = plan_.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)), toDo = left.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)).reduce((a, i) => a + setsOf(i), 0);
+    const left = plan_.filter((p) => !p.session && p.due >= dayKey(now)), items = typical(data).flat().flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)), toDo = left.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)).reduce((a, i) => a + setsOf(i), 0);
     const total = toDo + state.week.plannedSets, past = [1, 2, 3].map((i) => state.weeks[weekKey(shiftWeek(now, -i))]).filter((w) => w?.sessions), mean = (f) => (past.length ? past.reduce((a, w) => a + f(w), 0) / past.length : 0);
     const out = [], target = Math.max(1, Math.round(total * Q.plan.share));
     if (total) out.push({ id: 'plan', text: `Your plan: finish ${target} of your ${total} planned sets`, stat: 'plannedSets', target, xp: Q.plan.xp });
@@ -817,7 +858,7 @@ export function createEngine(overrides = {}, custom = []) {
     const low = Object.entries(state.parts).some(([id, m]) => m.xp > 0 && m.daysLeft != null && m.daysLeft > 0 && m.daysLeft < 2 && !type((e) => (id === 'cardio' ? e.muscles.cardio : e.parts[id]) >= least(id))), recentPr = state.sessions.slice(-4).some((x) => state.results[x.id].prs.length);
     // The exercise closest to improving: the one that improved most often lately, and is not being rebuilt.
     const beat = items.map((i) => { const h = state.ex[i.ex]?.history.slice(-5) || [], e = getEx(i.ex); return h.length && e.category !== 'mobility' && suggest(i.ex, i, state, data.settings, now).kind !== 'down' ? [h.filter((x, n) => n && (x.best > h[n - 1].best * 1.0001 || (x.best >= h[n - 1].best * 0.9999 && x.total > h[n - 1].total))).length / Math.max(1, h.length - 1), e] : null; }).filter(Boolean).sort((a, b) => b[0] - a[0])[0]?.[1];
-    const fits = { cooldown: !type((e) => e.category === 'mobility'), turbine: !type((e) => e.type === 'cardio'), ontime: next.due >= dayKey(now), battery: low, beat: !!beat, records: recentPr };
+    const fits = { cooldown: !type((e) => e.category === 'mobility'), turbine: !type((e) => e.type === 'cardio'), ontime: next.split.fixed && next.due >= dayKey(now), battery: low, beat: !!beat, records: recentPr };
     const pool = T.perks.filter((p) => (p.boss == null || p.boss === boss) && (fits[p.id] ?? true)).map((p) => (p.id !== 'beat' ? p : { ...p, ex: beat.id, name: p.names[PARTS[beat.main[0]]?.bar] || p.name, text: p.text.replace('{exercise}', beat.name) }));
     const out = ['safe', 'work', 'hard'].flatMap((k) => draw(pool.filter((p) => p.kind === k), 1, 'card' + k + s.id));
     return [...out, ...draw(pool.filter((p) => !out.includes(p)), T.run.choices - out.length, 'card' + s.id)];
@@ -843,14 +884,16 @@ export function createEngine(overrides = {}, custom = []) {
 
   // ---------- today's muscles: planned sets against finished sets ----------
   // by: 'muscles' (the groups) or 'parts' (the 21 muscles)
+  // Planned and finished sets. by: groups (muscles), the 21 muscles (parts), or groups with some of them split into their muscles (bars, see T.splitBars). Accessory muscles are left out.
   function tally(items, by = 'muscles') {
     const out = {};
     for (const i of items) {
       const e = getEx(i.ex);
       if (!e) continue;
       const done = i.sets.filter((s) => s.done !== false && !s.warm).length;
-      for (const [m, share] of Object.entries(e[by])) {
-        if (share < 0.5 || !(by === 'parts' ? PARTS : MUSCLES)[m]) continue;
+      const split = (m) => T.splitBars.includes(m), shares = by !== 'bars' ? e[by] : Object.fromEntries([...Object.entries(e.muscles).filter(([m]) => !split(m)), ...Object.entries(e.parts).filter(([p, v]) => split(PARTS[p].bar) && (!PARTS[p].helper || v >= 1))]);
+      for (const [m, share] of Object.entries(shares)) {
+        if (share < T.xp.secondaryShare || !(by === 'parts' ? PARTS[m] : by === 'bars' ? MUSCLES[m] || PARTS[m] : MUSCLES[m])) continue;
         out[m] ||= { planned: 0, done: 0 };
         out[m].planned += (i.extra ? 0 : i.planned) * share;
         out[m].done += done * share;
@@ -859,6 +902,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

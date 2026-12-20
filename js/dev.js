@@ -105,7 +105,7 @@ export function fakeSession(E, data, plan, t, mode) {
   return {
     id: 'dev' + Math.random().toString(36).slice(2, 9), workoutId: workout.id, name: workout.name, start: t - 50 * 6e4, end: t,
     routineId: split.id, slot: day, due, runLength: E.weekLength(data), bw: data.settings.bodyweight || 80,
-    windows: E.windows(E.week(data, t).flat().map((p) => p.workout.id), data.workouts), items,
+    windows: E.windows(E.planIds(data), data.workouts), items,
   };
 }
 // Writes the quests and the boss of the week, like the app does when it opens.
@@ -133,7 +133,7 @@ export function simulate(id, app) {
   const d = app.data;
   if (id === 'welcome') { app.data = { ...freshData(E), settings: { ...d.settings, bodyweight: null } }; app.recalc(); return app.intro('poster'); }
   // Simulations need a plan with at least two workouts a week.
-  if (E.weekLength(d) < 2 || E.week(d).flat().some((p) => !p.workout.items.length)) { const f = freshData(E); d.workouts = f.workouts; d.routines = f.routines; d.plan = f.plan; }
+  if (E.weekLength(d) < 2 || E.typical(d).flat().some((p) => !p.workout.items.length)) { const f = freshData(E); d.workouts = f.workouts; d.routines = f.routines; d.plan = f.plan; }
   d.onboarded = true;
   if (id !== 'rest') d.active = null;
   const home = () => { app.recalc(); app.reset('home'); };

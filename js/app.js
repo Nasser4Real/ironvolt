@@ -1,7 +1,7 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
-import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf } from './engine.js';
-import { freshData, load, save, protectStorage, readBackup, exportBackup, migrate, applyPlan } from './store.js';
+import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
+import { freshData, load, save, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
@@ -136,11 +136,11 @@ function today() {
   const items = todaysSessions().flatMap((s) => s.items);
   if (data.active) items.push(...data.active.items);
   const finished = items.length > 0;
-  const left = E.planned(data, Date.now()).filter((p) => !p.session && p.workout.id !== data.active?.workoutId);
+  const left = E.planned(data, Date.now()).filter((p) => !p.session && p.workout.id !== data.active?.workoutId && (p.split.fixed || p.split.id !== data.active?.routineId));
   left.forEach((p) => items.push(...planItems(p.workout)));
   const rest = !items.length;
   if (rest) { const n = E.nextUp(data); if (n) items.push(...planItems(n.workout)); }
-  const t = E.tally(items);
+  const t = E.tally(items, 'bars');
   const planned = Object.values(t).reduce((a, m) => a + m.planned, 0);
   const done = Object.values(t).reduce((a, m) => a + Math.min(m.done, m.planned), 0);
   return { t, items, finished, rest, share: planned ? done / planned : 0 };
@@ -149,12 +149,14 @@ function today() {
 const levelList = (from) => [...PART_GROUPS.flatMap(([, ids]) => ids).map((id) => ({ ...from.parts[id], id, name: PARTS[id].name, color: from.parts[id].xp > 0 ? tierOf(from.parts[id].level)[1] : 'var(--dim)' })), { ...from.parts.cardio, id: 'cardio', name: MUSCLES.cardio.name, color: MUSCLES.cardio.color }];
 const levelCell = (m, right, note = '', cls = '') => `<div class="lcell"><div class="between"><span>${m.name}</span><b style="color:${m.color}">${right}</b></div>${bar(m.progress, m.color, cls)}${note}</div>`;
 const todayMap = (items, cls) => bodyMap(Object.fromEntries(Object.entries(E.tally(items, 'parts')).map(([m, v]) => [m, v.planned ? v.done / v.planned : v.done ? 1 : null])), cls);
+let allBars = false; // the long list: 6 muscles, then a button for the others
+// How much of the sets planned for each muscle is done, the muscles with the most work first. Over 100%: more than planned. Extra: not planned at all.
 function todayBars(t) {
-  const keys = Object.keys(MUSCLES).filter((m) => t[m] && (t[m].planned || t[m].done));
-  return `<div class="today-bars">${keys.map((m) => {
+  const keys = Object.keys(MUSCLES).flatMap((m) => (E.T.splitBars.includes(m) ? Object.keys(PARTS).filter((p) => PARTS[p].bar === m) : m)).filter((m) => t[m] && (t[m].planned || t[m].done)).sort((a, b) => t[b].planned - t[a].planned), long = keys.length > 7, shown = long && !allBars ? keys.slice(0, 6) : keys;
+  return `<div class="today-bars">${shown.map((m) => {
     const { planned, done } = t[m], full = planned ? done >= planned : true;
-    return `<div class="row ${full ? 'full' : ''}"><span class="name">${MUSCLES[m].name}</span>${bar(planned ? done / planned : 1, THEME.accent)}<span class="n">${num(done, 1)}/${num(planned, 1)}</span></div>`;
-  }).join('')}</div>`;
+    return `<div class="row ${full ? 'full' : ''}"><span class="name">${(MUSCLES[m] || PARTS[m]).name}</span>${bar(planned ? done / planned : 1, THEME.accent)}<span class="n">${planned ? `${Math.round(done / planned * 100)}%` : 'Extra'}</span></div>`;
+  }).join('')}${long ? btn('allBars', allBars ? 'Show less' : `${keys.length - 6} more`, 'text small') : ''}</div>`;
 }
 
 // ---------- run (rogue-like) ----------
@@ -181,20 +183,42 @@ function weekBoss() {
 // ---------- splits and their week circles ----------
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const dayHead = () => `<div class="week heads" aria-hidden="true">${DAYS.map((d, i) => `<span class="${i === dayOf(Date.now()) ? 'today' : ''}">${d[0]}</span>`).join('')}</div>`;
-// The look of a circle tells the type of workout, its number is the place in the split.
+// The look of a circle tells the type of workout, its letter is the place in the split (a number looked like a number of workouts).
 const dot = (w, label, cls = '') => { const k = KINDS[E.kind(w)]; return `<span class="dot ${k.look} ${cls}" style="--c:${k.color}">${label}</span>`; };
-const numberOf = (s, id) => s.workouts.indexOf(id) + 1;
+const letterAt = (n) => (n < 0 ? '' : n < 26 ? String.fromCharCode(65 + n) : String(n + 1));
+const letterOf = (s, id) => letterAt(s.workouts.indexOf(id));
 const splitDays = (s) => s.days.filter((id) => getWorkout(id)).length;
+const lockMark = (s) => (s.fixed ? `<span class="locked" title="Locked days">${icon('lock', 15)}</span>` : '');
 const daysText = (s) => { const n = splitDays(s); return n ? `${plural(n, 'day')} a week` : 'No day planned yet'; };
-const circles = (s) => `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, numberOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`;
-const splitNames = (s) => s.workouts.map((id) => getWorkout(id)).filter(Boolean).map((w) => `<span><b style="color:${KINDS[E.kind(w)].color}">${numberOf(s, w.id)}</b> ${esc(w.name)}</span>`).join('') || '<span>No workouts yet</span>';
-const splitBody = (s, right) => `<span class="between"><b class="name">${esc(s.name)}</b>${right}</span>${dayHead()}${circles(s)}<span class="names">${splitNames(s)}</span>`;
+// Days a week on a scale, then the days themselves. days: 7 true or false. attrs: what the actions need to find them.
+const pickedDays = (days, attrs) => `<div class="week">${days.map((on, i) => btn('pickDay', `<span class="dot pick ${on ? 'on' : ''}">${DAYS[i][0]}</span>`, 'cell', `data-day="${i}" ${attrs} aria-pressed="${!!on}" aria-label="${DAYS[i]}"`)).join('')}</div>`;
+const dayCount = (n) => `<b class="num">${n}</b> ${n === 1 ? 'day' : 'days'} a week`;
+const dayPicker = (days, attrs = '') => { const n = days.filter(Boolean).length; return `<div class="daypick"><p class="count">${dayCount(n)}</p>
+  <div class="range"><input type="range" min="1" max="7" step="1" value="${n}" style="--p:${(n - 1) / 6}" data-i="dayScale" data-c="dayScale" ${attrs} aria-label="Days a week"><div aria-hidden="true">${[1, 2, 3, 4, 5, 6, 7].map((i) => `<i>${i}</i>`).join('')}</div></div>
+  <div class="picked">${pickedDays(days, attrs)}</div></div>`; };
+// Moving the scale: the usual days for this number, or one day more or less around the days chosen by hand.
+function scaleDays(days, n) {
+  const usual = (k) => [0, 1, 2, 3, 4, 5, 6].map((i) => spread(k).includes(i)), count = (l) => l.filter(Boolean).length, rest = (l, i) => Math.min(...[1, 2, 3, 4, 5, 6, 7].flatMap((k) => (k === 7 || l[(i + k) % 7] || l[(i - k + 7) % 7] ? [k] : [])));
+  let out = days.map(Boolean);
+  if (!count(out) || out.join() === usual(count(out)).join()) return usual(n);
+  while (count(out) < n) { const i = [0, 1, 2, 3, 4, 5, 6].filter((x) => !out[x]).reduce((a, b) => (rest(out, b) > rest(out, a) ? b : a)); out[i] = true; }
+  while (count(out) > n) { const i = [0, 1, 2, 3, 4, 5, 6].filter((x) => out[x]).reduce((a, b) => (rest(out, b) <= rest(out, a) ? b : a)); out[i] = false; }
+  return out;
+}
+// Where the picked days are kept: the first launch, or a split.
+const daysOf = (d) => (d.id ? getSplit(d.id).days.map(Boolean) : [...intro.days]);
+function setDays(d, days) { if (!d.id) { intro.days = days; return; } const s = getSplit(d.id); s.days = days; refill(s, getWorkout); }
+const circles = (s) => (!s.fixed ? `<div class="week" role="img" aria-label="Training days: ${s.days.map((x, i) => x && DAYS[i]).filter(Boolean).join(', ') || 'none yet'}">${s.days.map((x) => `<span class="dot ${x ? 'any' : 'off'}"></span>`).join('')}</div>` :  `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, letterOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`);
+const splitNames = (s) => s.workouts.map((id) => getWorkout(id)).filter(Boolean).map((w) => { const l = letterOf(s, w.id); return `<span class="tag" style="--c:${KINDS[E.kind(w)].color}"><b>${l}</b>${esc(w.name.replace(new RegExp(` ${l}$`), ''))}</span>`; }).join(s.fixed ? '' : '<i aria-hidden="true">›</i>') || '<span>No workouts yet</span>';
+const splitBody = (s, right) => `<span class="between"><b class="name">${esc(s.name)} ${lockMark(s)}</b>${right}</span>${dayHead()}${circles(s)}<span class="names">${splitNames(s)}</span>`;
 const pickSplits = () => data.routines.map((s) => { const on = data.plan.includes(s.id);
   return btn('follow', splitBody(s, `<span class="dim small">${daysText(s)}</span><span class="mark">${icon(on ? 'check' : 'plus', 20)}</span>`), 'card splitcard ' + (on ? 'on' : ''), `data-id="${s.id}" aria-pressed="${on}"`); }).join('');
 const legend = () => `<div class="legend">${Object.values(KINDS).map((k) => `<span><i class="dot ${k.look}" style="--c:${k.color}"></i>${k.name}</span>`).join('')}</div>`;
 // The week as 7 colors, null for a rest day.
-const weekColors = () => E.week(data).map((l) => (l.length ? KINDS[E.kind(l[0].workout)].color : null));
-const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `on ${DAYS[(dayOf(Date.now()) + n) % 7]}`);
+const weekColors = () => E.typical(data).map((l) => (l.length ? KINDS[E.kind(l[0].workout)].color : null));
+const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `${n > 6 ? 'next' : 'on'} ${DAYS[(dayOf(Date.now()) + n) % 7]}`);
+// A flexible split can always be trained earlier than its next day.
+const whenNext = (n) => `${inDays(n.inDays)}${n.inDays && !n.split.fixed ? ' or sooner' : ''}`;
 // Home: the splits followed now, on one scale with an arrow on today.
 let arrowFrom = null;
 function splitBoard() {
@@ -202,9 +226,9 @@ function splitBoard() {
   if (data.seenDay !== key) { arrowFrom = data.seenDay && t ? t - 1 : null; data.seenDay = key; persist(); } // a new day: the arrow moves
   const from = arrowFrom; arrowFrom = null;
   const row = (s) => { const week = E.week(data, now, [s]);
-    return `<div class="srow"><div class="between"><b>${esc(s.name)}</b><span class="dim small">${daysText(s)}</span></div><div class="week">${week.map(([p], i) => {
+    return `<div class="srow"><div class="between"><b>${esc(s.name)} ${lockMark(s)}</b><span class="dim small">${daysText(s)}</span></div><div class="week">${week.map(([p], i) => {
       if (!p) return '<span class="dot off"></span>';
-      const st = p.session ? 'done' : i < t ? 'missed' : '', n = numberOf(s, p.workout.id);
+      const st = p.session ? 'done' : i < t ? 'missed' : '', n = letterOf(s, p.workout.id);
       return btn('openDay', dot(p.workout, p.session ? icon('check', 18) : n, st), 'cell', `data-id="${p.workout.id}" data-split="${s.id}" data-due="${p.due}" data-session="${p.session?.id || ''}" aria-label="${DAYS[i]}: ${esc(p.workout.name)}, ${esc(s.name)}${p.session ? ', done' : st ? ', not done' : i === t ? ', today' : ''}"`);
     }).join('')}</div></div>`; };
   return `<section class="card"><div class="between"><h3>My splits</h3>${btn('go', `${icon('swap', 18)} Change`, 'line fit', 'data-to="plan" aria-label="Change my splits"')}</div>
@@ -215,7 +239,8 @@ function splitBoard() {
 const V = {};
 
 // ---------- first launch: poster, character, goals, plan ----------
-const intro = { step: 'poster', goals: [], days: 3, experience: 'noob', gear: [] };
+const FIRST_DAYS = [true, false, true, false, true, false, false];
+const intro = { step: 'poster', goals: [], days: FIRST_DAYS, experience: 'noob', gear: [] };
 const FIRST_BW = { kg: 75, lb: 165 };
 const unitSeg = () => `<div class="seg">${['kg', 'lb'].map((u) => btn('unit', u, U() === u ? 'on' : '', `data-u="${u}" aria-pressed="${U() === u}"`)).join('')}</div>`;
 const sexSeg = () => `<div class="seg">${[['m', 'Man'], ['f', 'Woman']].map(([k, n]) => btn('sex', n, data.profile.sex === k ? 'on' : '', `data-k="${k}" aria-pressed="${data.profile.sex === k}"`)).join('')}</div>`;
@@ -223,7 +248,7 @@ const introHead = (n, to) => `<header class="top">${btn('introTo', icon('back'),
 const INTRO = {
   poster: () => `<main class="poster"><canvas aria-hidden="true"></canvas>
     <div class="title"><h1>${APP.name}</h1><p>Your body is the character.</p></div>
-    ${navigator.standalone === false ? `<div class="note">${icon('home', 20)}<span><b>Install it first.</b> Tap Share, then Add to Home Screen. Progress made in Safari does not move to the installed app.</span></div>` : ''}
+    ${navigator.standalone === false ? btn('install', `${icon('addhome')} ADD TO HOME SCREEN`, 'big alt') : ''}
     ${btn('introDive', 'START', 'big')}
     <label class="text dim filebtn center">I have a backup<input type="file" accept=".json,application/json" data-c="import"></label></main>`,
   character: () => `${introHead(1, 'poster')}<main class="intro ${intro.fresh ? 'in' : ''}">
@@ -236,8 +261,8 @@ const INTRO = {
   goals: () => `${introHead(2, 'character')}<main class="intro ${intro.fresh ? 'in' : ''}">
     <div><h2>What are your goals?</h2><p class="dim">Choose one or two.</p></div>
     <div class="goals">${Object.entries(GOALS).map(([id, g]) => { const on = intro.goals.includes(id); return btn('introGoal', `${icon(g.icon, 26)}<b>${g.name}</b>`, on ? 'on' : '', `data-id="${id}" aria-pressed="${on}"`); }).join('')}</div>
-    <div><h2>How many days can you train?</h2><p class="dim">In a normal week.</p></div>
-    <div class="seg" style="--n:5">${[2, 3, 4, 5, 6].map((n) => btn('introDays', n, intro.days === n ? 'on' : '', `data-n="${n}" aria-pressed="${intro.days === n}" aria-label="${n} days"`)).join('')}</div>
+    <div><h2>When can you train?</h2><p class="dim">Move the scale, then tap the days that suit you.</p></div>
+    ${dayPicker(intro.days)}
     <div class="end">${btn('introNext', 'NEXT', 'big')}</div></main>`,
   training: () => `${introHead(3, 'goals')}<main class="intro ${intro.fresh ? 'in' : ''}">
     <h2>What is your experience?</h2>
@@ -250,8 +275,8 @@ const INTRO = {
     const list = E.followed(data), n = E.nextUp(data);
     return `${introHead(4, 'training')}<main class="intro ${intro.fresh ? 'in' : ''}">
     <div class="center"><h2>Your plan is ready</h2><p class="dim">${intro.goals.map((g) => GOALS[g].name).join(' + ')}, ${plural(E.weekLength(data), 'day')} a week</p></div>
-    ${list.map((s) => `<section class="card splitcard on">${splitBody({ ...s, workouts: s.workouts.filter((id) => s.days.includes(id)) }, `<span class="dim small">${daysText(s)}</span>`)}</section>`).join('')}
-    ${n ? `<section class="card"><div class="between"><h3>First workout</h3><span class="accent">${inDays(n.inDays)}</span></div><b>${esc(n.workout.name)}</b><p class="dim small">${n.workout.items.map((i) => E.getEx(i.ex)?.name).filter(Boolean).map(esc).join(', ')}</p></section>` : ''}
+    ${list.map((s) => `<section class="card splitcard on">${splitBody({ ...s, workouts: s.workouts.filter((id) => !s.fixed || s.days.includes(id)) }, `<span class="dim small">${daysText(s)}</span>`)}</section>`).join('')}
+    ${n ? `<section class="card"><div class="between"><h3>First workout</h3><span class="accent">${whenNext(n)}</span></div><b>${esc(n.workout.name)}</b><p class="dim small">${n.workout.items.map((i) => E.getEx(i.ex)?.name).filter(Boolean).map(esc).join(', ')}</p></section>` : ''}
     ${intro.goals.includes('powerlifting') && !intro.gear.includes('gym') ? `<div class="note">${icon('info', 20)}<span>Powerlifting needs a barbell. Until you have one, this plan uses what you have.</span></div>` : ''}
     <div class="note">${icon('swap', 20)}<span><b>This is now your default plan.</b> You can change it anytime: tap Change on the home screen.</span></div>
     <div class="end">${btn('begin', 'CONTINUE', 'big')}</div></main>`;
@@ -259,7 +284,7 @@ const INTRO = {
 };
 V.welcome = () => INTRO[intro.step]();
 function introGo(step) {
-  if (step === 'poster') Object.assign(intro, { goals: [], days: 3, experience: 'noob', gear: [] });
+  if (step === 'poster') Object.assign(intro, { goals: [], days: FIRST_DAYS, experience: 'noob', gear: [] });
   intro.step = step; intro.fresh = true; render(); intro.fresh = false; scrollTo(0, 0); // only a new screen fades in
 }
 
@@ -280,7 +305,7 @@ V.home = () => {
         <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="92"/><circle class="v" cx="100" cy="100" r="92" stroke-dasharray="${ring}" stroke-dashoffset="${ring * (1 - Math.min(1, td.share))}"/></svg>
         ${icon('bolt', 74)}<b>${a ? 'RESUME' : 'START'}</b></button>
       <h2>${a ? esc(a.name) : next ? esc(next.workout.name) : 'No workout yet'}</h2>
-      <p class="dim">${a ? 'Workout in progress' : !next ? 'Tap START to choose your splits' : `${next.inDays ? (E.planned(data, Date.now()).length ? 'Done for today. Next: ' : 'Rest day. Next: ') : ''}${esc(next.split.name)}, ${inDays(next.inDays)}`}</p>
+      <p class="dim">${a ? 'Workout in progress' : !next ? 'Tap START to choose your splits' : `${next.inDays ? (E.planned(data, Date.now()).length ? 'Done for today. Next: ' : 'Rest day. Next: ') : ''}${esc(next.split.name)}, ${whenNext(next)}`}</p>
       ${!a && bossOn(next) ? `<span class="chip bossy">${icon('skull', 16)}Boss: ${esc(bossOn(next).name)}</span>` : ''}
     </section>
     ${splitBoard()}
@@ -306,7 +331,7 @@ V.overview = ({ workoutId, split, due, edit }) => {
   const extra = state.week.quests.filter((q) => !q.done);
   const add = (cls) => btn('go', `${icon('plus', 20)} Add exercises`, cls, `data-to="picker" data-mode="add" data-id="${w.id}"`);
   return `${head(esc(w.name), btn('edit', 'Edit', 'text', 'data-on="1"'))}<main class="pad-cta">
-    ${items.length ? `<section class="card"><h3>To light up today</h3><div class="split">${todayMap(planItems(w))}${todayBars(E.tally(planItems(w)))}</div></section>` : ''}
+    ${items.length ? `<section class="card"><h3>To light up today</h3><div class="split">${todayMap(planItems(w))}${todayBars(E.tally(planItems(w), 'bars'))}</div></section>` : ''}
     ${boss ? `<section class="card bosscard">${icon('skull', 34)}<div><h3>${esc(boss.name)}</h3><p>${bossGoalText(boss)}</p><p class="dim small">${BOSS_WHY[boss.type]} ${tries(boss)} Warm up first, keep good form, and have someone or safety bars with heavy weights.</p></div></section>` : ''}
     ${state.run?.card && due ? `<div class="chips">${cardChip(state.run.card)}</div>` : ''}
     ${items.length ? `<section class="list">${items.map((i) => { const g = suggestion(i);
@@ -340,7 +365,7 @@ const arrow = (g) => (g.kind === 'up' ? `<span class="up">${icon('up', 16)}</spa
 V.live = () => {
   const a = data.active;
   if (!a) return V.home();
-  const t = E.tally(a.items);
+  const t = E.tally(a.items, 'bars');
   const open = a.items.findIndex((i) => i.sets.some((s) => !s.done));
   return `<header class="top">${btn('tab', icon('down'), 'round', 'data-to="home" aria-label="Minimize"')}<h1>${esc(a.name)}</h1>${btn('finish', 'Finish', 'text accent')}</header>
   <main class="live pad-cta"><section class="card slim"><div class="split">${todayMap(a.items, 'small')}${todayBars(t)}</div></section>
@@ -369,7 +394,7 @@ V.live = () => {
 V.summary = ({ id }) => {
   const s = data.sessions.find((x) => x.id === id), r = state.results[id];
   if (!s || !r) return V.home();
-  const t = E.tally(s.items);
+  const t = E.tally(s.items, 'bars');
   const nSets = s.items.reduce((n, i) => n + i.sets.length, 0);
   const was = levelList(r.before), rows = levelList(r.after).map((m, i) => ({ ...m, was: was[i].level, gain: r.partGains[m.id] })).filter((m) => m.gain > 0);
   const picks = state.sessions.at(-1)?.id === id && E.cards(data, state), card = r.card && cardOf(r.card);
@@ -410,14 +435,18 @@ V.split = ({ id, edit }) => {
   const s = getSplit(id);
   if (!s) return head('Split') + '<main><p class="dim">This split no longer exists.</p></main>';
   const list = s.workouts.map(getWorkout).filter(Boolean);
-  const when = (w) => s.days.map((x, i) => x === w.id && DAYS[i].slice(0, 3)).filter(Boolean).join(', ');
+  const next = !s.fixed && data.plan.includes(s.id) ? E.nextUp({ ...data, plan: [s.id] }) : null;
+  const when = (w) => (s.fixed ? s.days.map((x, i) => x === w.id && DAYS[i].slice(0, 3)).filter(Boolean).join(', ') || 'No day yet' : next?.workout.id === w.id ? `Next, ${whenNext(next)}` : '');
   return `${head(esc(s.name), btn('edit', edit ? 'Done' : 'Edit', 'text' + (edit ? ' accent' : ''), `data-on="${edit ? '' : 1}"`))}<main>
     ${edit ? `<label class="field">Name<input data-i="splitName" data-id="${s.id}" maxlength="40" autocomplete="off" value="${esc(s.name)}"></label>` : ''}
-    <section class="card"><div class="between"><h3>Week</h3><span class="dim small">${daysText(s)}</span></div>${dayHead()}
-      <div class="week">${s.days.map((x, i) => { const w = getWorkout(x); return btn('day', w ? dot(w, numberOf(s, x)) : `<span class="dot off add">${icon('plus', 16)}</span>`, 'cell', `data-id="${s.id}" data-day="${i}" aria-label="${DAYS[i]}: ${esc(w?.name || 'rest day')}. Tap to change"`); }).join('')}</div>
-      <p class="dim small">Tap a day to choose its workout.</p></section>
-    <section class="card"><h3>Workouts</h3>
-      ${list.map((w, n) => `<div class="wcard">${edit ? `${dot(w, n + 1)}<b class="grow">${esc(w.name)}</b>${btn('splitMove', icon('up', 22), 'mini', `data-id="${s.id}" data-w="${w.id}" data-d="-1" aria-label="Move ${esc(w.name)} up" ${n ? '' : 'disabled'}`)}${btn('splitMove', icon('down', 22), 'mini', `data-id="${s.id}" data-w="${w.id}" data-d="1" aria-label="Move ${esc(w.name)} down" ${n < list.length - 1 ? '' : 'disabled'}`)}${btn('splitX', icon('x', 20), 'mini', `data-id="${s.id}" data-w="${w.id}" aria-label="Take ${esc(w.name)} out of this split"`)}` : openWorkout(w, dot(w, n + 1), `<small class="accent">${when(w) || 'No day yet'}</small>`)}</div>`).join('') || '<p class="dim">This split is empty.</p>'}
+    <section class="card"><div class="between"><h3>Training days</h3>${s.fixed ? `<span class="dim small">${daysText(s)}</span>` : ''}</div>
+      <div class="seg">${[[0, 'swap', 'Flexible'], [1, 'lock', 'Locked']].map(([k, i, t]) => btn('lockSplit', `${icon(i, 18)} ${t}`, !!k === !!s.fixed ? 'on' : '', `data-id="${s.id}" data-v="${k || ''}" aria-pressed="${!!k === !!s.fixed}"`)).join('')}</div>
+      <p class="dim small">${s.fixed ? 'Each workout stays on its day.' : 'Your workouts follow their order, whatever day you train. A missed day moves them, it never skips one.'}</p>
+      ${!s.fixed ? (list.length ? dayPicker(s.days, `data-id="${s.id}"`) : '<p class="dim">Add your workouts below, in the order you want to do them.</p>') : `${dayHead()}
+      <div class="week">${s.days.map((x, i) => { const w = getWorkout(x); return btn('day', w ? dot(w, letterOf(s, x)) : `<span class="dot off add">${icon('plus', 16)}</span>`, 'cell', `data-id="${s.id}" data-day="${i}" aria-label="${DAYS[i]}: ${esc(w?.name || 'rest day')}. Tap to change"`); }).join('')}</div>
+      <p class="dim small">Tap a day to choose its workout.</p>`}</section>
+    <section class="card"><h3>${s.fixed ? 'Workouts' : 'Workouts, in order'}</h3>
+      ${list.map((w, n) => `<div class="wcard">${edit ? `${dot(w, letterAt(n))}<b class="grow">${esc(w.name)}</b>${btn('splitMove', icon('up', 22), 'mini', `data-id="${s.id}" data-w="${w.id}" data-d="-1" aria-label="Move ${esc(w.name)} up" ${n ? '' : 'disabled'}`)}${btn('splitMove', icon('down', 22), 'mini', `data-id="${s.id}" data-w="${w.id}" data-d="1" aria-label="Move ${esc(w.name)} down" ${n < list.length - 1 ? '' : 'disabled'}`)}${btn('splitX', icon('x', 20), 'mini', `data-id="${s.id}" data-w="${w.id}" aria-label="Take ${esc(w.name)} out of this split"`)}` : openWorkout(w, dot(w, letterAt(n)), when(w) && `<small class="accent">${when(w)}</small>`)}</div>`).join('') || '<p class="dim">This split is empty.</p>'}
       ${btn('splitAdd', `${icon('plus', 20)} Add a workout`, 'big alt', `data-id="${s.id}"`)}</section>
     ${edit ? btn('deleteSplit', 'Delete this split', 'line danger', `data-id="${s.id}"`) : ''}
   </main>`;
@@ -470,7 +499,7 @@ V.exercise = ({ id }) => {
     <div class="bigimg" data-frames="${e.art ? esc(e.id) : ''}">${img(e, 1, 'photo')}</div>
     <section class="card"><div class="between"><h3>Level ${L.level}</h3><span class="dim small">${L.left} XP to next</span></div>${bar(L.progress, THEME.accent)}
       <div class="chips"><span class="chip">${esc(e.equipment)}</span>${e.muscles.cardio ? `<span class="chip on">Cardio</span>` : ''}</div></section>
-    ${Object.keys(e.parts).length ? `<section class="card"><h3>Muscles</h3><div class="worked">${exerciseMap(e, 'both', null)}<div>${[['Main', e.main, 'on'], ['Helping', e.helps, '']].map(([t, l, on]) => [t, l.filter((p) => PARTS[p]), on]).filter(([, l]) => l.length).map(([t, l, on]) => `<h4>${t}</h4><div class="chips">${l.map((p) => `<span class="chip ${on}">${PARTS[p].name}</span>`).join('')}</div>`).join('')}</div></div></section>` : ''}
+    ${Object.keys(e.parts).length ? `<section class="card"><h3>Muscles</h3><div class="worked">${exerciseMap(e, 'both', null)}<div>${[['Main', e.main, 'on'], ['Secondary', e.helps, ''], ['Accessory', e.minor, 'faint']].map(([t, l, on]) => [t, l.filter((p) => PARTS[p]), on]).filter(([, l]) => l.length).map(([t, l, on]) => `<h4>${t}</h4><div class="chips">${l.map((p) => `<span class="chip ${on}">${PARTS[p].name}</span>`).join('')}</div>`).join('')}</div></div></section>` : ''}
     ${liftCard(id)}
     <section class="card"><h3>Next time</h3><p class="target">${g.program ? '' : g.scheme.name + ': '}${fmtTarget(g)}</p><small class="dim">${g.why}</small></section>
     ${programCard(id)}
@@ -681,7 +710,7 @@ function finishSession() {
     id: a.id, workoutId: a.workoutId, name: a.name, start: a.start,
     end: now - lastDone > 2 * 36e5 ? lastDone : now, // finished long after the last set: use the set's time
     routineId: a.routineId, slot: a.slot, due: a.due, runLength: a.runLength, bw: data.settings.bodyweight,
-    windows: E.windows(E.week(data).flat().map((p) => p.workout.id), data.workouts),
+    windows: E.windows(E.planIds(data), data.workouts),
     items: a.items.map((i) => ({ ex: i.ex, scheme: i.scheme, planned: i.planned, ...(i.extra ? { extra: true } : {}), ...(i.boss ? { boss: i.boss } : {}), ...(i.program ? { program: i.program } : {}), ...(i.hard != null ? { hard: i.hard } : {}),
       sets: i.sets.filter((s) => s.done).map(({ w, r, s, km, warm, boss }) => JSON.parse(JSON.stringify({ w: w ?? undefined, r: r ?? undefined, s: s ?? undefined, km: km ?? undefined, warm: warm || undefined, boss: boss || undefined }))) })),
   };
@@ -712,7 +741,13 @@ function scenesFor(r) {
 const swap = (l, a, b) => { if (b >= 0 && b < l.length) [l[a], l[b]] = [l[b], l[a]]; };
 // Puts a workout in a split. Without a given day: the rest day furthest from the other training days.
 function place(s, id, day) {
+  const before = getWorkout(s.workouts.at(-1));
   if (!s.workouts.includes(id)) s.workouts.push(id);
+  if (!s.fixed) { // one more training day while there are fewer days than workouts
+    const n = s.days.filter(Boolean).length;
+    if (n < s.workouts.length && n < 7) s.days = n ? scaleDays(s.days, n + 1) : s.days.map((x, i) => i === 0);
+    refill(s, getWorkout); return before ? `${getWorkout(id).name} comes after ${before.name}.` : `${getWorkout(id).name} is the first workout.`;
+  }
   if (day == null) {
     const busy = s.days.flatMap((x, i) => (x ? [i] : [])), gap = (i) => Math.min(7, ...busy.map((b) => Math.min((i - b + 7) % 7, (b - i + 7) % 7)));
     day = s.days.reduce((a, x, i) => (x || (a != null && gap(i) <= gap(a)) ? a : i), null);
@@ -720,7 +755,7 @@ function place(s, id, day) {
   if (day != null) s.days[day] = id;
   return day == null ? `${getWorkout(id).name} added. Tap a day to plan it.` : `${getWorkout(id).name} is on ${DAYS[day]}.`;
 }
-const leave = (s, id) => { s.workouts = s.workouts.filter((x) => x !== id); s.days = s.days.map((x) => (x === id ? null : x)); };
+const leave = (s, id) => { s.workouts = s.workouts.filter((x) => x !== id); if (s.fixed) s.days = s.days.map((x) => (x === id ? null : x)); else refill(s, getWorkout); };
 const lineOf = (w) => `<b>${esc(w.name)}</b><small>${esc(inside(w))}</small>`;
 const newItem = (ex) => ({ ex, scheme: E.getEx(ex).scheme, sets: null });
 // The short workouts added by a program leave the plan with it.
@@ -734,18 +769,29 @@ const A = {
   // welcome
   introTo: (d) => introGo(d.to),
   introDive: () => { data.settings.bodyweight ??= FIRST_BW[U()] * E.unitKg(U()); persist(); return dive(() => introGo('character'), data.settings.sound); },
+  // A website cannot open the Share menu of Safari. The menu of navigator.share() has no "Add to Home Screen" (checked on the iPhone 18 Pro simulator, 2026-12-20), so this shows where to tap.
+  install: () => sheet('Add IRONVOLT to your iPhone', `<ol class="howto">
+    <li><span class="keys">${icon('menu')}${icon('dots')}</span><span>Tap the <b>menu</b> next to the web address</span></li>
+    <li><span class="keys">${icon('share')}</span><span>Tap <b>Share</b></span></li>
+    <li><span class="keys">${icon('addhome')}</span><span>Tap <b>Add to Home Screen</b>. If you don't see it, tap <b>View More</b> ${icon('down', 16)}</span></li></ol>
+    <p class="dim">Already see ${icon('share', 16)} in Safari's bar? Start from step 2. Do this before START: progress made here does not move to the installed app.</p>`, [['', 'Got it', 'big']]),
+  allBars: () => { allBars = !allBars; render(true); },
   introSkip: () => { data.profile.name = ''; data.profile.sex = 'm'; data.settings.bodyweight = FIRST_BW[U()] * E.unitKg(U()); changed(); introGo('goals'); },
   introGoal: (d) => {
     if (!intro.goals.includes(d.id) && intro.goals.length >= MAX_GOALS) return toast('Two goals at most. Tap one to remove it.');
     toggle(intro.goals, d.id); render(true);
   },
-  introDays: (d) => { intro.days = +d.n; render(true); },
-  introNext: () => (intro.goals.length ? introGo('training') : toast('Choose at least one goal.')),
+  pickDay: (d) => {
+    const days = daysOf(d); days[d.day] = !days[d.day];
+    if (!days.some(Boolean)) return toast('Keep at least one day.');
+    setDays(d, days); if (d.id) changed(); render(true);
+  },
+  introNext: () => (!intro.goals.length ? toast('Choose at least one goal.') : intro.days.filter(Boolean).length < intro.goals.length ? toast('Two goals need at least two days.') : introGo('training')),
   introLevel: (d) => { intro.experience = d.id; render(true); },
   introGear: (d) => { toggle(intro.gear, d.id); render(true); },
   theme: (d) => { data.settings.theme = d.id; changed(); render(true); },
   introPlan: () => {
-    applyPlan(data, intro.goals, intro.days, E, { gear: intro.gear, experience: intro.experience }); changed();
+    applyPlan(data, intro.goals, intro.days.flatMap((x, i) => (x ? [i] : [])), E, { gear: intro.gear, experience: intro.experience }); changed();
     return buildWeek(weekColors(), () => introGo('plan'), data.settings.sound);
   },
   sex: (d) => { data.profile.sex = d.k; changed(); render(true); },
@@ -769,7 +815,8 @@ const A = {
     }
     const w = getWorkout(d.id);
     // Opened from the Workouts tab: it still counts for today's plan if it is planned today.
-    const p = d.due ? { split: getSplit(d.split), due: d.due } : E.planned(data, Date.now()).find((x) => x.workout.id === w.id && !x.session);
+    const p = d.due ? { split: getSplit(d.split), due: d.due } : E.planned(data, Date.now()).find((x) => x.workout.id === w.id && !x.session)
+      || E.followed(data).filter((s) => !s.fixed && s.workouts.includes(w.id)).map((split) => ({ split, due: dayKey(Date.now()) }))[0]; // a flexible split goes on from any of its workouts
     data.active = { id: uid(), start: Date.now(), workoutId: w.id, name: w.name, routineId: p?.split.id || null, due: p?.due, slot: p ? dayOf(new Date(`${p.due}T12:00`)) : null, runLength: p ? E.weekLength(data) || 1 : null,
       items: w.items.filter((i) => E.getEx(i.ex)).map((i) => liveItem(i)), rest: null };
     const boss = E.bossFor(data, state, w.id, p?.due);
@@ -804,8 +851,8 @@ const A = {
     if (await sheet(`${S.name}: ${e.name}`, bits.join(''), [['ok', x.notes.length ? 'Start anyway' : 'Start', x.notes.length ? 'line' : 'big'], ['', 'Not now', x.notes.length ? 'big' : 'line']]) !== 'ok') return;
     const id = uid();
     if (missing) {
-      const w = { id: 'p-' + id, name: `${S.name}, ${e.name}`, items: [{ ex: d.ex, scheme: e.scheme, sets: null }] }, split = { id: 'p-' + id, name: w.name, workouts: [w.id], days: Array(7).fill(null) };
-      const gap = (day, busy) => Math.min(7, ...busy.map((b) => Math.min((day - b + 7) % 7, (b - day + 7) % 7))), lift = E.week(data).flatMap((l, i) => (l.some((p) => p.workout.items.some((y) => y.ex === d.ex)) ? [i] : [])), full = E.week(data).flatMap((l, i) => (l.length ? [i] : []));
+      const w = { id: 'p-' + id, name: `${S.name}, ${e.name}`, items: [{ ex: d.ex, scheme: e.scheme, sets: null }] }, split = { id: 'p-' + id, name: w.name, workouts: [w.id], days: Array(7).fill(null), fixed: true };
+      const gap = (day, busy) => Math.min(7, ...busy.map((b) => Math.min((day - b + 7) % 7, (b - day + 7) % 7))), lift = E.typical(data).flatMap((l, i) => (l.some((p) => p.workout.items.some((y) => y.ex === d.ex)) ? [i] : [])), full = E.typical(data).flatMap((l, i) => (l.length ? [i] : []));
       for (let k = 0; k < missing; k++) { const day = [0, 1, 2, 3, 4, 5, 6].filter((i) => !lift.includes(i)).reduce((a, i) => { const v = gap(i, lift) * 2 - (full.includes(i) ? 1 : 0); return !a || v > a[1] ? [i, v] : a; }, null)[0]; split.days[day] = w.id; lift.push(day); }
       data.workouts.push(w); data.routines.push(split); data.plan.push(split.id);
     }
@@ -877,7 +924,7 @@ const A = {
   area: (d) => { const r = route(); r.m = r.m.includes(d.k) ? r.m.filter((x) => x !== d.k) : [...r.m, d.k]; render(true); },
   draftNext: () => { const draft = route(); filter.q = ''; filter.m = draft.m.length ? 'mine' : ''; go('picker', { mode: 'create', draft, sel: [...draft.sel] }); },
   deleteWorkout: async (d) => { if (await sheet('Delete this workout?', '<p class="dim">It also leaves your splits. Your history stays.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) {
-    data.workouts = data.workouts.filter((w) => w.id !== d.id); data.routines.forEach((s) => leave(s, d.id)); changed(); reset('workouts'); } },
+    data.routines.forEach((s) => leave(s, d.id)); data.workouts = data.workouts.filter((w) => w.id !== d.id); changed(); reset('workouts'); } },
   sets: (d) => { const i = getWorkout(d.id).items[d.n]; i.sets = Math.min(12, Math.max(1, suggestion(i).sets + +d.d)); changed(); render(true); },
   scheme: (d) => { const i = getWorkout(d.id).items[d.n]; i.scheme = d.k; i.sets = null; changed(); render(true); },
   move: (d) => { swap(getWorkout(d.id).items, +d.n, +d.n + +d.d); changed(); render(true); },
@@ -885,13 +932,13 @@ const A = {
   kind: (d) => { getWorkout(d.id).kind = d.k; changed(); render(true); },
   newSplit: async () => {
     if (await sheet('New split', '<label class="field">Name<input id="ns-name" maxlength="40" autocomplete="off" placeholder="My split"></label>', [['ok', 'Create', 'big'], ['', 'Cancel']]) !== 'ok') return;
-    const s = { id: uid(), name: $('#ns-name').value.trim() || 'My split', workouts: [], days: Array(7).fill(null) };
+    const s = { id: uid(), name: $('#ns-name').value.trim() || 'My split', workouts: [], days: Array(7).fill(null), fixed: false };
     data.routines.push(s); changed(); go('split', { id: s.id });
   },
   day: async (d) => {
     const s = getSplit(d.id), list = s.workouts.map(getWorkout).filter(Boolean);
     if (!list.length) return A.splitAdd(d);
-    const c = await sheet(DAYS[d.day], '', [...list.map((w) => [w.id, `${dot(w, numberOf(s, w.id))}<span class="grow">${lineOf(w)}</span>`, 'line row ' + (s.days[d.day] === w.id ? 'on' : '')]),
+    const c = await sheet(DAYS[d.day], '', [...list.map((w) => [w.id, `${dot(w, letterOf(s, w.id))}<span class="grow">${lineOf(w)}</span>`, 'line row ' + (s.days[d.day] === w.id ? 'on' : '')]),
       ['rest', 'Rest day', 'line ' + (s.days[d.day] ? '' : 'on')], ['more', `${icon('plus', 18)} Another workout`], ['', 'Cancel', 'text dim center']]);
     if (!c) return;
     if (c === 'more') return A.splitAdd(d);
@@ -909,7 +956,8 @@ const A = {
     if (c) { const text = place(getSplit(c), d.id); changed(); render(true); toast(text); }
   },
   splitX: (d) => { leave(getSplit(d.id), d.w); changed(); render(true); },
-  splitMove: (d) => { const l = getSplit(d.id).workouts, i = l.indexOf(d.w); swap(l, i, i + +d.d); changed(); render(true); },
+  splitMove: (d) => { const l = getSplit(d.id).workouts, i = l.indexOf(d.w); swap(l, i, i + +d.d); if (!getSplit(d.id).fixed) refill(getSplit(d.id), getWorkout); changed(); render(true); },
+  lockSplit: (d) => { const s = getSplit(d.id); if (!!s.fixed === !!d.v) return; s.fixed = !!d.v; if (!s.fixed) refill(s, getWorkout); changed(); render(true); toast(s.fixed ? 'Days locked.' : 'Days unlocked. Your workouts keep their order.'); },
   deleteSplit: async (d) => { if (await sheet('Delete this split?', '<p class="dim">Its workouts and your history stay.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) { data.routines = data.routines.filter((s) => s.id !== d.id); data.plan = data.plan.filter((id) => id !== d.id); changed(); reset('workouts'); } },
   // picker
   filter: (d) => {
@@ -959,13 +1007,13 @@ const A = {
     const named = () => { const el = $('#nx-name'); if (el.value.trim()) return true; el.focus(); toast('Give it a name first.'); return false; };
     const c = await sheet('Your own exercise', `<label class="field">Name<input id="nx-name" maxlength="40" autocomplete="off" value="${esc(filter.q)}"></label>
       <label class="field">Main muscle<select id="nx-m">${PART_GROUPS.map(([t, ids]) => `<optgroup label="${t}">${opt(ids.map((p) => [p, PARTS[p].name]))}</optgroup>`).join('')}<option value="cardio">Cardio</option></select></label>
-      <details class="field"><summary>Helping muscles (optional)</summary><div class="chips" id="nx-h">${PART_GROUPS.flatMap(([, ids]) => ids).map((p) => `<label class="chip"><input type="checkbox" value="${p}">${PARTS[p].name}</label>`).join('')}</div></details>
+      ${[['h', 'Secondary muscles (optional)'], ['a', 'Accessory muscles, like grip (optional)']].map(([k, t]) => `<details class="field"><summary>${t}</summary><div class="chips" id="nx-${k}">${PART_GROUPS.flatMap(([, ids]) => ids).map((p) => `<label class="chip"><input type="checkbox" value="${p}">${PARTS[p].name}</label>`).join('')}</div></details>`).join('')}
       <label class="field">You record<select id="nx-t">${opt([['weight', 'Weight and reps'], ['body', 'Reps only'], ['hold', 'Seconds'], ['cardio', 'Minutes and distance']])}</select></label>
       <label class="field">Equipment<select id="nx-e">${same(['Barbell', 'Dumbbell', 'Machine', 'Cable', 'Kettlebell', 'Bodyweight', 'Other'])}</select></label>`, [['ok', 'Create', 'big'], ['', 'Cancel']], named);
     if (c !== 'ok') return;
-    const name = $('#nx-name').value.trim(), type = $('#nx-t').value, main = [$('#nx-m').value], helps = [...document.querySelectorAll('#nx-h :checked')].map((x) => x.value).filter((p) => !main.includes(p));
+    const name = $('#nx-name').value.trim(), type = $('#nx-t').value, main = [$('#nx-m').value], ticked = (k, not) => [...document.querySelectorAll(`#nx-${k} :checked`)].map((x) => x.value).filter((p) => !not.includes(p)), helps = ticked('h', main), minor = ticked('a', [...main, ...helps]);
     const category = type === 'cardio' ? 'cardio' : { weight: 'accessory', body: 'bodyweight', hold: 'hold' }[type];
-    const e = { id: 'my-' + uid(), name, type, equipment: type === 'cardio' ? 'Cardio' : $('#nx-e').value, main, helps, category, custom: true };
+    const e = { id: 'my-' + uid(), name, type, equipment: type === 'cardio' ? 'Cardio' : $('#nx-e').value, main, helps, minor, category, custom: true };
     data.custom.push(e); rebuild(); changed();
     if (!route().sel) return A.pick({ ex: e.id });
     route().sel.push(e.id); filter.q = name; filter.m = ''; render(); toast(`${name} created and selected.`);
@@ -1043,7 +1091,7 @@ function setTuning(t) {
     persist(); render(true); return true;
   } catch { data.tuning = old; rebuild(); recalc(); render(true); toast('These values do not work. Nothing was changed.'); return false; }
 }
-function rebuildWith(d) { data = d; Object.assign(intro, { step: 'poster', goals: [], days: 3, experience: 'noob', gear: [] }); rebuild(); changed(); stack = [{ name: 'home' }]; render(); warmImages(); }
+function rebuildWith(d) { data = d; Object.assign(intro, { step: 'poster', goals: [], days: FIRST_DAYS, experience: 'noob', gear: [] }); rebuild(); changed(); stack = [{ name: 'home' }]; render(); warmImages(); }
 async function shareText(text, copied) {
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ text });
@@ -1060,6 +1108,10 @@ const I = {
   workoutName: (el) => { getWorkout(el.dataset.id).name = el.value.trim() || 'Workout'; persist(); },
   splitName: (el) => { getSplit(el.dataset.id).name = el.value.trim() || 'My split'; persist(); },
   search: (el) => { filter.q = el.value; $('#results').innerHTML = pickList(); },
+  dayScale: (el) => { // drawn around the scale, so it can keep moving
+    const d = el.dataset, box = el.closest('.daypick'), n = +el.value; setDays(d, scaleDays(daysOf(d), n));
+    el.style.setProperty('--p', (n - 1) / 6); box.querySelector('.count').innerHTML = dayCount(n); box.querySelector('.picked').innerHTML = pickedDays(daysOf(d), d.id ? `data-id="${d.id}"` : '');
+  },
   set: (el) => {
     const { n, s, k } = el.dataset, sets = data.active.items[n].sets, v = parse(el.value);
     FIELD[k].set(sets[s], v);
@@ -1077,6 +1129,7 @@ const I = {
   },
 };
 const C = {
+  dayScale: (el) => { if (el.dataset.id) { changed(); render(true); } },
   draftSplit: (el) => { const r = route(); if (r.split !== el.value) { r.split = el.value; r.day = null; } },
   bw: (el) => { const v = parse(el.value); data.settings.bodyweight = v ? v * E.unitKg(U()) : null; changed(); },
   step: (el) => { const v = parse(el.value); if (!v) return render(true); ((data.settings.steps ||= {})[U()] ||= {})[el.dataset.k] = v; persist(); },

@@ -4,9 +4,14 @@ import { dayKey, spread, canDo } from './engine.js';
 export { canDo };
 
 const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
-export const DATA_VERSION = 3;
+export const DATA_VERSION = 5;
 
-const starterSplit = ({ id, name, workouts, days }) => ({ id, name, workouts: [...workouts], days: days.map((n) => workouts[n - 1] || null) });
+const starterSplit = ({ id, name, workouts, days, fixed }) => ({ id, name, workouts: [...workouts], days: days.map((n) => workouts[n - 1] || null), fixed: !!fixed });
+// The training days of a flexible split get its workouts in order, from Monday. Used as its normal week, and as the starting point when its days get locked.
+export function refill(s, known = () => true) {
+  const ids = s.workouts.filter(known); let k = 0;
+  s.days = s.days.map((x) => (x && ids.length ? ids[k++ % ids.length] : null));
+}
 
 export function freshData(engine) {
   return {
@@ -20,7 +25,7 @@ export function freshData(engine) {
         return { ex, scheme: scheme || engine.getEx(ex).scheme, sets: sets || null };
       }),
     })),
-    routines: STARTER_SPLITS.map(starterSplit), // the splits: { id, name, workouts: [ids], days: [id or null, 7 times] }
+    routines: STARTER_SPLITS.map(starterSplit), // the splits: { id, name, workouts: [ids, in order], days: [id or null, 7 times], fixed: each workout stays on its day }
     plan: [...STARTER_PLAN],                    // ids of the splits followed now
     sessions: [], goals: [], pauses: [], friends: [], custom: [], programs: [], tuning: {},
     calendar: {}, // side quests and boss of each week, written by prepareWeek in engine.js
@@ -28,8 +33,15 @@ export function freshData(engine) {
   };
 }
 
+// The best n days among these: the smallest rest between two of them is as long as possible.
+function bestDays(free, n) {
+  const sets = (l, k) => (k === 0 ? [[]] : l.flatMap((x, i) => sets(l.slice(i + 1), k - 1).map((r) => [x, ...r]))), rest = (l) => l.map((x, i) => (l[(i + 1) % l.length] - x + 7) % 7 || 7).sort((a, b) => a - b);
+  return sets(free, n).map((l) => [l, rest(l)]).reduce((a, b) => { const i = b[1].findIndex((x, k) => x !== a[1][k]); return i >= 0 && b[1][i] > a[1][i] ? b : a; })[0];
+}
 // The splits and days suggested for these goals: [{ split, days: [0 = rest, 1 = first workout..., 7 times] }]
-export function suggestPlan(goals, total) {
+// when: a number of days a week, or the days themselves (0 = Monday), which are then all used.
+export function suggestPlan(goals, when) {
+  const free = Array.isArray(when) ? [...when].sort((a, b) => a - b) : null, total = free ? free.length : when;
   const list = goals.map((id) => GOALS[id]).filter(Boolean), part = (type, share) => ({ type, share, n: 0, at: [] });
   const lifts = list.filter((g) => g.type === 'lift'), parts = [];
   for (const g of list) {
@@ -45,10 +57,10 @@ export function suggestPlan(goals, total) {
   const busy = new Set(), gaps = (day) => [1, -1].map((dir) => { for (let k = 1; k < 7; k++) if (busy.has((day + dir * k + 7) % 7)) return k; return 7; });
   [...parts].sort((a, b) => b.n - a.n).forEach((p, i) => {
     const take = (day) => { p.at.push(day); busy.add(day); };
-    if (!i) spread(p.n).forEach(take);
+    if (!i) (free ? bestDays(free, p.n) : spread(p.n)).forEach(take);
     else for (let k = 0; k < p.n; k++) {
       const score = (day) => { const g = gaps(day); return Math.min(...g) * 10 + g[0] + g[1]; };
-      take([0, 1, 2, 3, 4, 5, 6].filter((x) => !busy.has(x)).reduce((a, b) => (score(b) > score(a) ? b : a)));
+      take((free || [0, 1, 2, 3, 4, 5, 6]).filter((x) => !busy.has(x)).reduce((a, b) => (score(b) > score(a) ? b : a)));
     }
     p.at.sort((a, b) => a - b);
   });
@@ -81,10 +93,10 @@ function fitWorkouts(workouts, engine, { gear, experience }) {
 }
 // Gives a new user the ready-made splits, with the suggested ones planned on the right days.
 // me: { gear, experience }
-export function applyPlan(data, goals, total, engine, me = {}) {
-  const fresh = freshData(engine), plan = suggestPlan(goals, total);
+export function applyPlan(data, goals, when, engine, me = {}) {
+  const fresh = freshData(engine), plan = suggestPlan(goals, when);
   data.workouts = fresh.workouts; data.routines = fresh.routines; data.plan = plan.map((p) => p.split);
-  data.profile.goals = [...goals]; data.profile.days = total;
+  data.profile.goals = [...goals]; data.profile.days = Array.isArray(when) ? when.length : when;
   data.profile.gear = [...(me.gear || ['gym'])]; data.profile.experience = me.experience || null;
   fitWorkouts(data.workouts, engine, data.profile);
   for (const p of plan) {
@@ -99,9 +111,33 @@ export function applyPlan(data, goals, total, engine, me = {}) {
 const NEW_IN_3 = { splits: ['r-pl', 'r-bb', 'r-cali'], workouts: ['w-pls', 'w-plb', 'w-pld', 'w-bbc', 'w-bbb', 'w-bbl', 'w-bbs', 'w-cap', 'w-cau'] };
 export function migrate(d, engine) {
   if (d.v < 2) d = toVersion2(d, engine);
-  if (!(d.v < 3)) return d;
+  if (d.v < 3) d = toVersion3(d, engine);
+  if (d.v < 4) d = toVersion4(d, engine);
+  return d.v < 5 ? toVersion5(d) : d;
+}
+function toVersion3(d, engine) {
   const base = freshData(engine), missing = (ids, list, have) => list.filter((x) => ids.includes(x.id) && !have.some((y) => y.id === x.id));
   return { ...d, v: 3, workouts: [...d.workouts, ...missing(NEW_IN_3.workouts, base.workouts, d.workouts)], routines: [...d.routines, ...missing(NEW_IN_3.splits, base.routines, d.routines)] };
+}
+// Version 5: splits are flexible or fixed. A week that follows the order of its workouts becomes flexible, any other one keeps its days.
+function toVersion5(d) {
+  const inOrder = (s) => { const list = s.workouts.filter((id) => d.workouts.some((w) => w.id === id)), days = s.days.filter((id) => list.includes(id)), at = list.indexOf(days[0]); return days.every((id, i) => id === list[(at + i) % list.length]); };
+  return { ...d, v: 5, routines: d.routines.map((s) => ('fixed' in s ? s : { ...s, fixed: s.id.startsWith('p-') || !inOrder(s) })) };
+}
+// Version 4 added one exercise at the end of these ready-made workouts (abs or calves). A workout whose exercises were changed is left as it is.
+const LONGER_IN_4 = ['w-legs', 'w-fulla', 'w-pls', 'w-cap', 'w-home'];
+function toVersion4(d, engine) {
+  const ids = (w) => w.items.map((i) => i.ex).join();
+  const starters = (fit, cut) => {
+    const list = freshData(engine).workouts.filter((w) => LONGER_IN_4.includes(w.id)).map((w) => ({ ...w, items: cut ? w.items.slice(0, -1) : w.items }));
+    if (fit) fitWorkouts(list, engine, d.profile);
+    return list;
+  };
+  const ways = (d.profile?.gear ? [false, true] : [false]).map((fit) => [starters(fit, true), starters(fit, false)]);
+  return { ...d, v: 4, workouts: d.workouts.map((w) => {
+    const way = ways.find(([before]) => before.some((b) => b.id === w.id && ids(b) === ids(w))), last = way?.[1].find((x) => x.id === w.id).items.at(-1);
+    return last && !w.items.some((i) => i.ex === last.ex) ? { ...w, items: [...w.items, last] } : w;
+  }) };
 }
 // Version 1 had one list of workouts per week, without days.
 const OLD_STARTERS = {

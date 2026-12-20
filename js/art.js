@@ -35,6 +35,9 @@ const P = {
   down: '<path d="m6 10 6 6 6-6"/>',
   flame: '<path d="M12 3c.5 4 5.500 5.500 5.500 11a5.500 5.500 0 0 1-11 0c0-2.500 1.500-3.500 2-5.500 1.500.8 2 2 2 3C12 9.500 12.500 6 12 3z"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
+  share: '<path d="M8.500 10H6v10.500h12V10h-2.500M12 15V3.500M8.500 7 12 3.500 15.500 7"/>',
+  addhome: '<rect x="4" y="4" width="16" height="16" rx="4.500"/><path d="M12 8.500v7M8.500 12h7"/>',
+  dots: '<path d="M5.500 12h.01M12 12h.01M18.500 12h.01" stroke-width="3.500" stroke-linecap="round"/>',
   trash: '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13"/>',
 };
 export const icon = (n, size = 22) =>
@@ -74,4 +77,4 @@ export const bodyMap = (values, cls = '', side = null) => body((p) => (values[p]
 export const levelMap = (parts, cls = '') => body((p) => (parts[p].xp > 0 ? { color: tierOf(parts[p].level)[1], glow: parts[p].level >= 15 } : null), cls);
 // The muscles of one exercise: the main ones bright, the helping ones dim. side: 'f', 'b', or null for both.
 const BEHIND = ['reardelt', 'rotatorcuff', 'uppertraps', 'lowertraps', 'lats', 'teresmajor', 'lowerback', 'triceps', 'hamstrings', 'glutes', 'calves'];
-export const exerciseMap = (e, cls = 'mini', side = BEHIND.includes(e.main[0]) ? 'b' : 'f') => bodyMap(Object.fromEntries(Object.entries(e.parts).map(([p, v]) => [p, v >= 1 || e.category === 'cardio' ? 1 : 0.45])), cls, side);
+export const exerciseMap = (e, cls = 'mini', side = BEHIND.includes(e.main[0]) ? 'b' : 'f') => bodyMap(Object.fromEntries(Object.entries(e.parts).map(([p, v]) => [p, v >= 1 || e.category === 'cardio' ? 1 : v >= 0.5 ? 0.45 : 0.2])), cls, side);
