@@ -1,7 +1,7 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
-import { createAccount } from './account.js';
+import { createAccount, MAIL_FROM } from './account.js';
 import { freshData, load, save, accountStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
@@ -101,9 +101,13 @@ const cloud = createAccount({ store: accountStore, app: {
     persist(); warmImages(); return true;
   },
   ask: (mine, theirs) => sheet('Two sets of workouts', `<p class="dim">Your account has ${plural(theirs.sessions.length, 'workout')} online. This phone has ${plural(mine.sessions.length, 'workout')}.</p><p class="dim small">If you use only the online ones, the workouts of this phone are deleted.</p>`, [['both', 'Put them together', 'big'], ['online', 'Use only the online ones', 'line danger'], ['', 'Cancel']]),
-  changed: () => { const el = $('#cloud'); if (el) el.innerHTML = cloudLine(); },
+  changed: () => {
+    if (cloud.status.state === 'signin' && data.onboarded && route().name === 'account' && !$('#auth')) return render(true); // the form is needed now
+    const el = $('#cloud'); if (el) el.innerHTML = cloudLine(); const m = $('#mail'); if (m) m.innerHTML = mailNote(); },
 } });
 const ago = (t) => (Date.now() - t < 9e4 ? 'just now' : `${dayKey(t) === dayKey(Date.now()) ? 'today' : date(t)} at ${new Date(t).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`);
+const mailNote = () => (cloud.unconfirmed ? `<section class="card"><h3>Confirm your email</h3><p class="dim small">Open the link sent to <b>${esc(cloud.email)}</b>. If you forget your password, this address is the only way back in.</p>${btn('confirmMail', 'Send the link again', 'line')}</section>` : '');
+const mailHelp = `<ul class="dim small"><li>It can take a few minutes.</li><li>Look in the <b>spam folder</b>. The sender is ${MAIL_FROM}</li>`;
 function cloudLine() {
   const { state: st, error } = cloud.status, last = cloud.at ? `Last copy ${ago(cloud.at)}.` : '';
   return st === 'busy' ? 'Copying…' : st === 'ok' ? `<b class="accent">Saved online.</b> ${last}` : st === 'signin' || st === 'update' ? `<b class="bad">${error}</b>` : `${error || 'Waiting for internet.'} ${last}`;
@@ -143,7 +147,7 @@ function toast(text) {
 // Bottom sheet. Resolves with the value of the tapped choice, or null.
 let closeSheet = null;
 function sheet(title, body, choices, check) {
-  closeSheet?.(null);
+  closeSheet?.(null); $('#toast').classList.remove('on');
   const el = $('#sheet');
   el.innerHTML = `<div class="shade" data-v=""></div><div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${body}
     <div class="col">${choices.map(([v, label, cls = 'line']) => `<button class="${cls}" data-v="${v}">${label}</button>`).join('')}</div></div>`;
@@ -650,6 +654,7 @@ function signForm(only) {
 }
 V.account = () => `${head('Account')}<main>${cloud.on && cloud.status.state !== 'signin' ? `
   <section class="card"><h3>${esc(cloud.email)}</h3><p id="cloud" class="dim small" role="status">${cloudLine()}</p>${btn('syncNow', 'Copy now', 'line')}</section>
+  <div id="mail">${mailNote()}</div>
   <section class="card"><h3>On a new phone</h3><p class="dim small">Open the app, tap "I have an account" and sign in. Everything comes back.</p></section>
   ${btn('signOut', 'Sign out', 'line')}${btn('deleteAccount', 'Delete my account', 'line danger')}` : `
   <section class="card"><div><h3>${cloud.on ? 'Sign in again' : 'Keep your progress safe'}</h3><p class="dim small">${cloud.on ? 'The online copy has stopped. Your data is still on this phone.' : 'With a free account, your workouts are copied online. If you change or lose your phone, sign in and get them back.'}</p></div>${signForm(cloud.on ? 'sign' : '')}</section>
@@ -1139,12 +1144,16 @@ const A = {
       document.activeElement?.blur();
       if (first && !data.onboarded) { introGo('poster'); return toast(cloud.status.state === 'ok' ? 'Signed in. This account is still empty: tap START.' : 'Signed in, but the copy could not be read. Try again with internet.'); }
       if (first) reset('home'); else render();
-      toast(mode === 'create' ? 'Account created.' : 'Signed in.');
+      toast(mode === 'create' ? 'Account created. Check your emails.' : 'Signed in.');
     } catch (e) { err.textContent = e.code ? e.message : 'Something went wrong. Try again.'; } finally { b.disabled = false; }
   },
   forgot: async () => {
     const email = $('#auth').email.value.trim(), err = $('#autherr');
-    try { await cloud.forgot(email); err.textContent = ''; sheet('Check your emails', `<p class="dim">If ${esc(email)} has an account, a link to choose a new password is on its way. Look in the spam folder too.</p>`, [['', 'OK', 'big']]); } catch (e) { err.textContent = e.message; }
+    try { await cloud.forgot(email); err.textContent = ''; sheet('Check your emails', `<p class="dim">If <b>${esc(email)}</b> has an account, a link to choose a new password is on its way.</p>${mailHelp}<li>Nothing? The account may use another address, or one with a typo.</li></ul>`, [['', 'OK', 'big']]); } catch (e) { err.textContent = e.message; }
+  },
+  confirmMail: async () => {
+    if (real) return toast('Stop the test mode first.');
+    try { await cloud.confirm(); sheet('Check your emails', `<p class="dim">A link is on its way to <b>${esc(cloud.email)}</b>.</p>${mailHelp}<li>A typo in the address? Delete this account and create a new one. Your workouts stay on this phone.</li></ul>`, [['', 'OK', 'big']]); } catch (e) { toast(e.code ? e.message : 'Something went wrong. Try again.'); }
   },
   syncNow: () => (real ? toast('Stop the test mode first.') : cloud.sync().catch(() => {})),
   signOut: async () => { if (await sheet('Sign out?', '<p class="dim">Your workouts stay on this phone, but they are no longer copied online.</p>', [['', 'Stay signed in', 'big'], ['yes', 'Sign out', 'line danger']])) { await cloud.leave(); render(true); toast('Signed out.'); } },

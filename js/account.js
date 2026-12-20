@@ -5,6 +5,7 @@
 // They are all written in one go, and only if nobody wrote in between. The Firestore rules let each person open only their own.
 
 export const FIREBASE = { key: 'AIzaSyC4r2vugx547VqEcfA6wSj_glhTs6vOsLQ', project: 'volt-8949e' }; // public by design: it only says which project. The rules protect the data
+export const MAIL_FROM = `noreply@${FIREBASE.project}.firebaseapp.com`; // the sender of the confirmation and password emails
 const PART = 900000;                                      // a document holds 1 MiB at most
 const LOCAL = ['active', 'sessionsAtBackup', 'seenDay'];  // belongs to this phone only
 
@@ -108,6 +109,14 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     return token;
   }
 
+  // Did the person open the link of the confirmation email? Asked again at each round until the answer is yes.
+  async function confirmed() {
+    const owner = me, r = await auth('lookup', { idToken: await fresh() });
+    if (me !== owner) return;
+    me.verified = !!r.users?.[0]?.emailVerified; await keep();
+  }
+  const sendLink = async () => { await auth('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken: await fresh() }); };
+
   const ROOT = `projects/${FIREBASE.project}/databases/(default)/documents`, API = `https://firestore.googleapis.com/v1/${ROOT}`;
   const home = () => `${ROOT}/users/${me.uid}`, part = (i) => `${home()}/parts/${i}`;
   async function top() { // the small document that says which copy is online
@@ -159,7 +168,7 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
   async function run() {
     if (status.state !== 'busy') set('busy');
     for (let i = 0; ; i++) {
-      try { await round(); if (me) set('ok'); return true; } catch (e) {
+      try { await round(); if (me && !me.verified) await confirmed().catch(() => {}); if (me) set('ok'); return true; } catch (e) {
         if (!me) return false;
         if (RACE.includes(e.code) && i < 4) continue; // somebody wrote in between: start over with the new copy
         if (e.code === 'UNAUTHENTICATED' && i < 1) { token = null; continue; }
@@ -192,16 +201,19 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     await busy?.catch(() => {});
     welcome(await auth(how, { email, password, returnSecureToken: true }), email);
     await keep();
+    if (how === 'signUp') await sendLink().catch(() => {}); // the account works without it, and the page has a button to send it again
     try { return await sync(); } catch (e) { if (e.code === 'CANCELLED') await leave(); throw e; }
   }
   async function leave() { clearTimeout(timer); timer = null; me = null; token = null; await store.set(null); set('off'); }
 
   return {
     status, sync, touch, leave,
-    get email() { return me?.email || ''; }, get on() { return !!me; }, get at() { return me?.at || null; },
+    get email() { return me?.email || ''; }, get on() { return !!me; }, get at() { return me?.at || null; }, get unconfirmed() { return !!me?.refresh && me.verified === false; },
     async start() { me = (await store.get()) || null; if (me) { set(me.refresh ? 'waiting' : 'signin', me.refresh ? '' : 'Sign in again to continue the online copy.'); sync().catch(() => {}); } },
     create: (email, password) => enter('signUp', email, password),
     signIn: (email, password) => enter('signInWithPassword', email, password),
+    confirm: sendLink,
+    // Firebase gives the same answer when the email has no account, so nobody can find out who has one.
     async forgot(email) { if (!email.trim()) throw fail('MISSING_EMAIL'); await auth('sendOobCode', { requestType: 'PASSWORD_RESET', email: email.trim() }).catch((e) => { if (e.code !== 'EMAIL_NOT_FOUND') throw e; }); },
     // Removes the online copy, then the account. The data on the phone stays.
     async remove(password) {

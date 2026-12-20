@@ -25,14 +25,15 @@ ok(same(small(D([{ id: 'a', end: 1, items: [] }])), small(D([{ items: [], end: 1
 { const d = D([], { profile: { name: 'Zoé 💪 日本' } }); for (const n of [1, 7, 50, 1e6]) ok(JSON.parse(cut(d, n).join('')).profile.name === 'Zoé 💪 日本', 'cut in pieces of ' + n); ok(/^[\x00-\x7e]*$/.test(cut(d).join('')), 'plain letters only'); ok(!('active' in JSON.parse(cut(d).join(''))), 'the workout in progress is not copied'); }
 
 // ---- a small Firebase
-const users = new Map(), docs = new Map(); let clockN = 0, online = true, calls = [], before = null, revoked = new Set();
+const mails = [], users = new Map(), docs = new Map(); let clockN = 0, online = true, calls = [], before = null, revoked = new Set();
 const bodyOf = (b) => ({ ok: true, status: 200, json: async () => clone(b) }), err = (status, message, word) => ({ ok: false, status, json: async () => ({ error: { code: status, message, status: word } }) });
 async function web(url, o) {
   calls.push(url.replace(/\?.*/, '').replace(/.*\/(accounts|v1)/, '$1')); if (!online) throw new Error('net');
   const key = url.includes('key=' + FIREBASE.key), b = o.body && o.body[0] === '{' ? JSON.parse(o.body) : o.body, login = (u) => bodyOf({ localId: u.uid, email: u.email, idToken: 'id:' + u.uid, refreshToken: 'r:' + u.uid, expiresIn: '3600' });
   if (url.includes('accounts:signUp')) { if (users.has(b.email)) return err(400, 'EMAIL_EXISTS'); const u = { uid: 'u' + (users.size + 1), email: b.email, pw: b.password }; users.set(b.email, u); return key ? login(u) : err(400, 'KEY'); }
   if (url.includes('accounts:signIn')) { const u = users.get(b.email); if (!u || u.pw !== b.password) return err(400, 'INVALID_LOGIN_CREDENTIALS'); revoked.delete(u.uid); return login(u); }
-  if (url.includes('accounts:sendOob')) return bodyOf({ email: b.email });
+  if (url.includes('accounts:sendOob')) { mails.push(b.requestType + ' ' + (b.email || b.idToken)); return bodyOf({ email: b.email }); }
+  if (url.includes('accounts:lookup')) return bodyOf({ users: [...users.values()].filter((u) => 'id:' + u.uid === b.idToken).map((u) => ({ email: u.email, emailVerified: !!u.verified })) });
   if (url.includes('accounts:delete')) { for (const [k, u] of users) if ('id:' + u.uid === b.idToken) users.delete(k); return bodyOf({}); }
   if (url.includes('securetoken')) { const uid = decodeURIComponent(b).split('r:')[1]; if (revoked.has(uid)) return err(400, 'TOKEN_EXPIRED', 'INVALID_ARGUMENT'); return bodyOf({ id_token: 'id:' + uid, refresh_token: 'r:' + uid, user_id: uid, expires_in: '3600' }); }
   const uid = (o.headers.Authorization || '').split('id:')[1], mine = (n) => uid && n.startsWith(`projects/${FIREBASE.project}/databases/(default)/documents/users/${uid}`) && (n.split('users/' + uid)[1] || '/')[0] === '/';
@@ -56,6 +57,8 @@ const fails = async (f) => { try { await f(); return ''; } catch (e) { return e.
 const A = phone(D([s('s1')])), EM = 'a@test.test', PW = 'a-test-password';
 ok(await fails(() => A.cloud.create(EM, 'short')) === 'WEAK_PASSWORD' && !calls.length, 'short password'); ok(await fails(() => A.cloud.create(' ', PW)) === 'MISSING_EMAIL', 'no email');
 await A.cloud.create(' ' + EM, PW); ok(A.cloud.status.state === 'ok' && A.cloud.email === EM && docs.size === 2, 'account made, data copied', [A.cloud.status, docs.size]);
+ok(mails.join() === 'VERIFY_EMAIL id:u1' && A.cloud.unconfirmed, 'confirmation email sent once', mails); await A.cloud.confirm(); ok(mails.length === 2, 'sent again');
+users.get(EM).verified = true; await A.cloud.sync(); ok(!A.cloud.unconfirmed && A.saved.verified, 'confirmed'); calls = []; await A.cloud.sync(); ok(!calls.some((c) => c.includes('lookup')), 'and not asked any more', calls);
 ok(!JSON.stringify(A.saved).includes(PW), 'the password is not kept');
 ok(await fails(() => phone(D()).cloud.create(EM, PW)) === 'EMAIL_EXISTS', 'email already used'); ok(await fails(() => phone(D()).cloud.signIn(EM, 'wrong-password')) === 'INVALID_LOGIN_CREDENTIALS', 'wrong password');
 // a new phone, at the first launch
@@ -89,5 +92,5 @@ O2.data.sessions.length = 1; await O2.cloud.sync(); ok([...docs.keys()].filter((
 // leaving
 await O2.cloud.leave(); calls = []; O2.cloud.touch(); await O2.cloud.sync(); await fire(5000); ok(!calls.length && O2.data.sessions.length === 1 && O2.saved === null, 'signed out: data stays, nothing sent');
 ok(await fails(() => O.cloud.remove('wrong-password')) === 'INVALID_LOGIN_CREDENTIALS' && O.cloud.on, 'deleting needs the password'); await O.cloud.sync(); await O.cloud.remove(PW); ok(!O.cloud.on && !users.has('other@test.test') && ![...docs.keys()].some((k) => k.includes('users/u2')) && O.data.sessions.length === 1, 'account and copy deleted, data stays');
-ok([...docs.keys()].some((k) => k.includes('users/u1')), 'the other account is untouched'); ok(await fails(() => A.cloud.forgot('')) === 'MISSING_EMAIL' && await fails(() => A.cloud.forgot(EM)) === '', 'password reset');
+ok([...docs.keys()].some((k) => k.includes('users/u1')), 'the other account is untouched'); ok(await fails(() => A.cloud.forgot('')) === 'MISSING_EMAIL' && await fails(() => A.cloud.forgot(EM)) === '' && mails.at(-1) === 'PASSWORD_RESET ' + EM, 'password reset');
 print(`${pass} passed, ${bad} failed`);
