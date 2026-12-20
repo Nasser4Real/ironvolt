@@ -1,6 +1,6 @@
-# IRONVOLT (working title)
+# VOLTT
 
-A workout tracker with levels, quests, skills and weekly rogue-like runs. It is a web app: no build step, no account, works offline. All data stays on the phone.
+A workout tracker with levels, quests, skills and weekly rogue-like runs. It is a web app: no build step, works offline. The data is on the phone. With the optional account, a copy is kept online.
 
 ## Change the game
 
@@ -23,6 +23,7 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 - `js/app.js`: screens and actions
 - `js/dev.js`: the Dev tab. It plays the animations and simulates events on a copy of the data. Hide it with `APP.dev` in `js/config.js`.
 - `js/store.js`: saving and backups
+- `js/account.js`: the optional account (Firebase project `volt-8949e`, email and password) and the online copy. Only the owner of an account can read it, by the Firestore rules. The key in this file is public by design
 - `js/body.js`: the body, one shape per muscle, for a man and a woman. Colors of the app: `THEMES` in `js/config.js`
 - `js/intro.js`: the first-launch poster and its two animations. Goals and suggested splits: `GOALS` in `js/config.js`
 - `js/cutscene.js`, `js/art.js`: animations and icons
@@ -34,6 +35,7 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 ## Test
 
     /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
+    /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/account.test.js
 
 ## Online
 

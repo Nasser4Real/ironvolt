@@ -7,7 +7,7 @@ import { THEME } from './config.js';
 
 export const SCENES = {
   level: { kind: 'level', title: 'Level up', text: 'Chest 5, Arms 4', sub: 'and 2 more', color: '#ff4f9a' },
-  skill: { kind: 'skill', title: 'Skill unlocked', text: 'Above the Bar', sub: 'Your first pull-up or chin-up', get color() { return THEME.accent; } },
+  skill: { kind: 'skill', title: 'Skill unlocked', text: 'Bench Press: 60 kg', sub: 'Next: your body weight', get color() { return THEME.accent; } },
   rank:  { kind: 'rank',  title: 'New rank', text: 'Powerhouse', sub: 'Player level 13', get color() { return THEME.accent; } },
   goal:  { kind: 'goal',  title: 'Main goal reached', text: 'Squat, 100 kg', sub: '+200 XP', color: '#ff4f9a' },
   boss:  { kind: 'boss',  title: 'Boss defeated', text: 'Rust King', sub: '+80 XP', color: '#ff5555' },
@@ -166,8 +166,8 @@ export function simulate(id, app) {
       d.sessions.push(s); app.recalc(); return app.finish(s);
     }
     case 'skills': {
-      const all = Object.values(E.T.skills).flat(), bw = d.settings.bodyweight || 80;
-      const items = all.filter((k) => k.need.any).map(({ need: n }) => ({ ex: n.any[0], planned: 1, sets: [JSON.parse(JSON.stringify({ w: n.bodyweight ? n.bodyweight * bw : E.getEx(n.any[0]).type === 'weight' ? 20 : undefined, r: n.reps || (n.bodyweight ? 1 : undefined), s: n.sec || (n.min || (n.km ? n.km * 6 : 0)) * 60 || undefined, km: n.km }))] }));
+      const all = Object.values(E.ladders(d.settings)).flat().flatMap((l) => l.steps), bw = d.settings.bodyweight || 80;
+      const items = all.filter((k) => k.need.any).map(({ need: n }) => ({ ex: n.any[0], planned: 1, sets: [JSON.parse(JSON.stringify({ w: n.kg ? n.kg : n.bodyweight ? n.bodyweight * bw : E.getEx(n.any[0]).type === 'weight' ? 20 : undefined, r: n.reps || (n.bodyweight || n.kg ? 1 : undefined), s: n.sec || (n.min || (n.km ? n.km * 6 : 0)) * 60 || undefined, km: n.km }))] }));
       items.push({ ex: 'running', planned: 8, sets: Array(8).fill({ s: 7200 }) }, { ex: 'hamstring-stretch', planned: 120, sets: Array(120).fill({ s: 60 }) });
       d.sessions.push({ id: 'dev' + now, name: 'Every skill', start: now - DAY / 24, end: now, slot: null, bw, items }); app.recalc(); return app.reset('body');
     }

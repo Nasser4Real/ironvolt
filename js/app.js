@@ -1,7 +1,8 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
-import { freshData, load, save, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill } from './store.js';
+import { createAccount } from './account.js';
+import { freshData, load, save, accountStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
@@ -78,10 +79,34 @@ function testMode(on) {
 }
 function persist() {
   if (real) return;
+  cloud.touch();
   save(data).then(() => { saveFailed = false; }).catch(() => {
     if (!saveFailed) toast('Could not save on this device. Export a backup in Settings.');
     saveFailed = true;
   });
+}
+// The optional account: a copy of the data online (js/account.js).
+const cloud = createAccount({ store: accountStore, app: {
+  paused: () => !!real,
+  read: () => (real || !data.onboarded ? null : data),
+  check: (d) => { if (!(d.v <= DATA_VERSION)) throw Object.assign(new Error('newer'), { code: 'NEWER' }); return readBackup(JSON.stringify({ app: 'ironvolt', data: d }), createEngine()); },
+  apply: (next) => {
+    const old = data, here = data.onboarded ? route().name : 'home';
+    if (real || (data.onboarded && here !== 'account' && document.activeElement?.matches('input,textarea,select'))) return false; // not while typing
+    try {
+      data = { ...next, active: old.active, seenDay: old.seenDay, sessionsAtBackup: old.sessionsAtBackup }; rebuild(); recalc();
+      stack = here === 'home' || !['quests', 'scores', 'body', 'live', 'settings', 'account', 'workouts'].includes(here) ? [{ name: 'home' }] : [{ name: 'home' }, { name: here }];
+      render(true);
+    } catch { data = old; rebuild(); recalc(); render(true); throw new Error('The online copy could not be read.'); }
+    persist(); warmImages(); return true;
+  },
+  ask: (mine, theirs) => sheet('Two sets of workouts', `<p class="dim">Your account has ${plural(theirs.sessions.length, 'workout')} online. This phone has ${plural(mine.sessions.length, 'workout')}.</p><p class="dim small">If you use only the online ones, the workouts of this phone are deleted.</p>`, [['both', 'Put them together', 'big'], ['online', 'Use only the online ones', 'line danger'], ['', 'Cancel']]),
+  changed: () => { const el = $('#cloud'); if (el) el.innerHTML = cloudLine(); },
+} });
+const ago = (t) => (Date.now() - t < 9e4 ? 'just now' : `${dayKey(t) === dayKey(Date.now()) ? 'today' : date(t)} at ${new Date(t).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`);
+function cloudLine() {
+  const { state: st, error } = cloud.status, last = cloud.at ? `Last copy ${ago(cloud.at)}.` : '';
+  return st === 'busy' ? 'Copying…' : st === 'ok' ? `<b class="accent">Saved online.</b> ${last}` : st === 'signin' || st === 'update' ? `<b class="bad">${error}</b>` : `${error || 'Waiting for internet.'} ${last}`;
 }
 function rebuild() {
   try { E = createEngine(data?.tuning, data?.custom); } catch { E = createEngine({}, data?.custom); }
@@ -105,8 +130,9 @@ const lvl = (n) => `<span class="lvl">LV ${n}</span>`;
 const btn = (a, label, cls = '', attrs = '') => `<button class="${cls}" data-a="${a}" ${attrs}>${label}</button>`;
 const exLevel = (id) => E.level(state.ex[id]?.xp || 0, E.getEx(id).curve).level;
 const head = (title, right = '') => `<header class="top">${btn('back', icon('back'), 'round', 'aria-label="Back"')}<h1>${title}</h1>${right || '<span class="round ghost"></span>'}</header>`;
-const tabs = (on) => `<nav class="tabs">${[['home', 'home', 'Home'], ['workouts', 'weight', 'Workouts'], ['quests', 'target', 'Quests'], ['body', 'body', 'Body'], ['scores', 'trophy', 'Scores'], ...(APP.dev ? [['dev', 'dev', 'Dev']] : [])]
-  .map(([id, ic, t]) => btn('tab', `${icon(ic)}<span>${t}</span>`, on === id ? 'on' : '', `data-to="${id}"${on === id ? ' aria-current="page"' : ''}`)).join('')}</nav>`;
+// The bottom bar: Home is the big circle in the middle. Workouts opens from the top of Home, the developer panel from Settings.
+const tabs = (on) => `<nav class="tabs">${[['quests', 'target', 'Quests'], ['home', 'home', 'Home'], ['body', 'body', 'Body']]
+  .map(([id, ic, t]) => btn('tab', `<i>${icon(ic, id === 'home' ? 32 : 24)}</i><span>${t}</span>`, `${id === 'home' ? 'center' : ''} ${on === id ? 'on' : ''}`, `data-to="${id}"${on === id ? ' aria-current="page"' : ''}`)).join('')}</nav>`;
 
 let toastTimer;
 function toast(text) {
@@ -250,7 +276,8 @@ const INTRO = {
     <div class="title"><h1>${APP.name}</h1><p>Your body is the character.</p></div>
     ${navigator.standalone === false ? btn('install', `${icon('addhome')} ADD TO HOME SCREEN`, 'big alt') : ''}
     ${btn('introDive', 'START', 'big')}
-    <label class="text dim filebtn center">I have a backup<input type="file" accept=".json,application/json" data-c="import"></label></main>`,
+    <div class="two">${btn('introTo', 'I have an account', 'text dim', 'data-to="account"')}<label class="text dim filebtn center">I have a backup<input type="file" accept=".json,application/json" data-c="import"></label></div></main>`,
+  account: () => `<header class="top">${btn('introTo', icon('back'), 'round', 'data-to="poster" aria-label="Back"')}<h1>Sign in</h1><span class="round ghost"></span></header><main><section class="card"><p class="dim small">Get back the workouts and levels of your account.</p>${signForm('sign')}</section><p class="dim small center">No account yet? Tap START first, then create one in Settings.</p></main>`,
   character: () => `${introHead(1, 'poster')}<main class="intro ${intro.fresh ? 'in' : ''}">
     <h2 class="center">Create your character</h2>
     <div class="avatar">${figure()}<p><b class="accent">Level ${state.player.level}</b> ${state.player.rank}</p></div>
@@ -295,7 +322,7 @@ V.home = () => {
   const lastPr = [...state.sessions].reverse().map((s) => state.results[s.id].prs[0] && { ...state.results[s.id].prs[0], t: s.end }).find(Boolean);
   const backup = data.sessions.length - data.sessionsAtBackup >= E.T.backupReminderSessions;
   const ring = 2 * Math.PI * 92;
-  return `<header class="top">${btn('tab', icon('menu'), 'round', 'data-to="workouts" aria-label="All workouts"')}<span class="brand">${APP.name}</span>${btn('go', icon('gear'), 'round', 'data-to="settings" aria-label="Settings"')}</header>
+  return `<header class="top">${btn('go', icon('weight'), 'round', 'data-to="workouts" aria-label="Workouts and splits"')}<span class="brand">${APP.name}</span>${btn('go', icon('gear'), 'round', 'data-to="settings" aria-label="Settings"')}</header>
   <main class="home">
     <section class="player"><div class="hex"><span>${p.level}</span></div><div class="grow"><div class="between"><b>${esc(data.profile.name || APP.noName)}</b><span class="accent">${p.rank}</span></div>
       ${bar(p.progress, THEME.accent)}<div class="between small dim"><span>${p.left} XP to level ${p.level + 1}</span><span>${state.condition == null ? '' : `Condition ${Math.round(state.condition * 100)}%`}</span></div></div></section>
@@ -317,7 +344,7 @@ V.home = () => {
       ${bossLine(weekBoss())}<div class="chips">${cardChip(state.run?.card)}</div></section>` : ''}
     <section class="stats"><div><b>${w.sessions}${total ? `/${total}` : ''}</b><span>this week</span></div><div><b>${state.streak}</b><span>week streak</span></div><div><b>${w.score}</b><span>score</span></div></section>
     ${lastPr ? `<div class="note">${icon('trophy', 18)}<span>Latest record: <b>${esc(E.getEx(lastPr.ex).name)}</b>, ${date(lastPr.t)}</span></div>` : ''}
-    ${backup ? `<div class="note">${icon('shield', 18)}<span>Keep your progress safe.</span>${btn('backup', 'Back up', 'text')}</div>` : ''}
+    ${cloud.status.state === 'signin' ? `<div class="note warn">${icon('shield', 18)}<span>The online copy has stopped.</span>${btn('go', 'Sign in', 'text', 'data-to="account"')}</div>` : backup && !cloud.on ? `<div class="note">${icon('shield', 18)}<span>Keep your progress safe.</span>${btn('keepSafe', 'Back up', 'text')}</div>` : ''}
   </main>${tabs('home')}`;
 };
 
@@ -403,7 +430,7 @@ V.summary = ({ id }) => {
     card && (card.xp || !r.card.won) && [card.icon, `Card: ${esc(card.name)}`, r.card.won ? `+${card.xp}` : 'Not this time'],
     r.runDone && ['flame', `Run ${r.run.n} complete`, `+${E.T.run.completeXp}`],
     ...r.goals.map((g) => ['target', `Goal reached: ${esc(goalText(g))}`, `+${E.T.goalXp}`]),
-    ...r.skills.map((k) => ['lock', `Skill unlocked: ${esc(k.name)}`, esc(k.text)]),
+    ...topSkills(r.skills).map((k) => ['lock', `Skill unlocked: ${esc(k.text)}`, esc(k.nick || '')]),
     ...r.prs.map((p) => ['trophy', `Record: ${esc(E.getEx(p.ex).name)}`, `+${num((p.to / p.from - 1) * 100, 1)}%`]),
     ...r.quests.map((q) => ['star', esc(q.text), `+${q.xp}`]),
   ].filter(Boolean);
@@ -423,13 +450,13 @@ const openWorkout = (w, mark, more = '') => btn('go', `${mark}<span class="grow"
 // Every split, like folders. Which ones are followed is chosen on Home.
 V.workouts = () => {
   const loose = data.workouts.filter((w) => !inSplits(w.id).length);
-  return `<header class="top"><span class="round ghost"></span><h1>Workouts</h1><span class="round ghost"></span></header><main>
+  return `${head('Workouts')}<main>
     ${btn('newWorkout', `${icon('plus', 20)} Create workout`, 'big')}
     <div class="between"><h2>Splits</h2>${btn('newSplit', `${icon('plus', 18)} New split`, 'text')}</div>${legend()}
     ${data.routines.map((s) => btn('go', splitBody(s, `<span class="dim small">${daysText(s)}</span>${icon('next', 18)}`), 'card splitcard', `data-to="split" data-id="${s.id}"`)).join('') || '<p class="dim">No split yet. Create one to plan your week.</p>'}
     ${loose.length ? `<section class="card"><h3>Not in a split</h3>${loose.map((w) => `<div class="wcard">${openWorkout(w, dot(w, ''))}</div>`).join('')}</section>` : ''}
     ${btn('go', `${icon('search', 18)} Browse all exercises`, 'line', 'data-to="picker" data-mode="browse"')}
-  </main>${tabs('workouts')}`;
+  </main>${tabs('')}`;
 };
 V.split = ({ id, edit }) => {
   const s = getSplit(id);
@@ -452,7 +479,7 @@ V.split = ({ id, edit }) => {
   </main>`;
 };
 V.plan = () => `${head('My splits')}<main class="pad-cta"><p class="dim">Tap the splits you want to follow. You can combine several, like strength and running.</p>
-  ${pickSplits() || '<p class="dim">No split yet. Create one in the Workouts tab.</p>'}</main><div class="cta">${btn('back', `DONE: ${plural(E.weekLength(data), 'workout')} a week`, 'big')}</div>`;
+  ${pickSplits() || '<p class="dim">No split yet. Create one in Workouts, at the top left of Home.</p>'}</main><div class="cta">${btn('back', `DONE: ${plural(E.weekLength(data), 'workout')} a week`, 'big')}</div>`;
 
 // Creating a workout: what to train, then which exercises. Nothing is saved before the last step.
 const AREAS = () => [...Object.entries(MUSCLES).map(([k, m]) => [k, m.name]), ['mobility', 'Stretching']];
@@ -537,34 +564,48 @@ function chart(v) {
 }
 
 // ---------- quests ----------
-const questRow = (q) => { const v = Math.min(q.target, state.stat(q.stat)); return `<div class="quest ${q.done ? 'done' : ''}"><div class="between"><span>${q.done ? icon('check', 16) + ' ' : ''}${esc(q.text)}</span><span class="accent">+${q.xp}</span></div>${bar(v / q.target, '#2fe0ff')}<small class="dim">${num(v, 0)} of ${q.target}</small></div>`; };
+const questRow = (q) => { const v = Math.min(q.target, state.stat(q.stat)); return `<div class="quest ${q.done ? 'done' : ''}"><div class="between"><span>${q.done ? icon('check', 16) + ' ' : ''}${esc(q.text)}</span><span class="accent">+${q.xp}</span></div><div class="count">${bar(v / q.target, '#2fe0ff')}<small class="dim">${num(v, 0)}/${q.target}</small></div></div>`; };
 
 const goalAmount = (g, v = g.target) => (g.kind === 'w' ? fmtW(v) : g.kind === 'r' ? `${num(v, 0)} reps` : g.kind === 's' ? (E.getEx(g.ex)?.type === 'cardio' ? `${num(v / 60, 1)} min` : fmtSec(v)) : `${showKm(v)} ${distUnit()}`);
 const goalText = (g) => `${E.getEx(g.ex)?.name || 'Exercise'}, ${goalAmount(g)}`;
+// Quests and scores are two sides of one page: what to do this week, and how it went.
+const questHead = (on) => `<header class="top"><span class="round ghost"></span><h1>Quests</h1><span class="round ghost"></span></header><main>
+  <div class="seg">${[['quests', 'target', 'To do'], ['scores', 'trophy', 'Scores']].map(([id, ic, t]) => btn('tab', `${icon(ic, 18)} ${t}`, on === id ? 'on' : '', `data-to="${id}" aria-pressed="${on === id}"`)).join('')}</div>`;
 V.quests = () => {
-  const w = state.week, plan = E.weekLength(data);
-  return `<header class="top"><span class="round ghost"></span><h1>Quests</h1><span class="round ghost"></span></header><main>
-    <section class="card main-quest"><small class="accent">MAIN QUEST THIS WEEK</small><h2>${plan ? 'Finish your week' : 'Choose your splits on Home'}</h2>${bar(plan ? w.sessions / plan : 0, THEME.accent)}<div class="between small dim"><span>${w.sessions} of ${plan} workouts</span><span>+${E.T.mainQuestXp} XP</span></div></section>
-    <section class="card"><h3>Side quests</h3><p class="dim small">Made for your plan. New ones every Monday.</p>${w.quests.map(questRow).join('') || '<p class="dim">Choose your splits first.</p>'}</section>
-    ${plan ? `<section class="card"><h3>Boss of the week</h3>${bossLine(weekBoss())}${weekBoss() && !w.fight ? `<p class="dim small">${BOSS_WHY[w.boss.type]} Win: +${E.T.boss.xp} XP. If it wins, you lose nothing.</p>` : ''}</section>` : ''}
-    <section class="card"><h3>My main goals</h3>${data.goals.map((g) => { const best = state.ex[g.ex]?.max[g.kind] || 0, ok = state.goalsDone[g.id];
-      return `<div class="quest ${ok ? 'done' : ''}"><div class="between"><span>${ok ? icon('check', 16) + ' ' : ''}${esc(goalText(g))}</span>${btn('dropGoal', icon('x', 16), 'mini', `data-id="${g.id}" aria-label="Remove goal"`)}</div>${bar(ok ? 1 : best / g.target, '#ff4f9a')}<small class="dim">${ok ? `Reached ${date(ok)}` : `Best so far: ${best ? goalAmount(g, best) : 'none'}`}</small></div>`; }).join('') || '<p class="dim">Choose a target, like a 100 kg squat.</p>'}
-      ${btn('go', `${icon('plus', 18)} Add a goal`, 'line', 'data-to="picker" data-mode="goal"')}</section>
-    <section class="card"><h3>Past runs</h3>${state.runs.filter((r) => r.end).slice(-6).reverse().map((r) => `<div class="event">${icon(r.end === 'done' ? (r.boss?.win ? 'skull' : 'flame') : 'x', 20)}<span class="grow">Run ${r.n}: ${r.end === 'done' ? (r.boss?.win ? 'boss defeated' : 'complete') : `ended at ${r.sessions.length} of ${r.length}`}</span><b>${r.score}</b></div>`).join('') || '<p class="dim">Each week of training is a run. Finish all its workouts.</p>'}</section>
+  const w = state.week, plan = E.weekLength(data), boss = weekBoss();
+  return `${questHead('quests')}
+    <section class="card main-quest"><div class="between"><h3>${plan ? 'Finish your week' : 'Choose your splits on Home'}</h3><span class="accent">+${E.T.mainQuestXp}</span></div><div class="count">${bar(plan ? w.sessions / plan : 0, THEME.accent)}<small class="dim">${w.sessions}/${plan} workouts</small></div></section>
+    ${plan ? `<section class="card"><div class="between"><h3>Boss of the week</h3>${boss ? `<span class="accent">+${E.T.boss.xp}</span>` : ''}</div>${bossLine(boss)}${boss && !w.fight ? `<p class="dim small">${BOSS_WHY[w.boss.type]}</p>` : ''}</section>` : ''}
+    <section class="card"><div class="between"><h3>Side quests</h3><span class="dim small">New every Monday</span></div>${w.quests.map(questRow).join('') || '<p class="dim">Choose your splits first.</p>'}</section>
+    <section class="card"><div class="between"><h3>My goals</h3>${btn('go', `${icon('plus', 18)} Add`, 'text', 'data-to="picker" data-mode="goal" aria-label="Add a goal"')}</div>${data.goals.map((g) => { const best = state.ex[g.ex]?.max[g.kind] || 0, ok = state.goalsDone[g.id];
+      return `<div class="quest ${ok ? 'done' : ''}"><div class="between"><span>${ok ? icon('check', 16) + ' ' : ''}${esc(goalText(g))}</span>${btn('dropGoal', icon('x', 16), 'mini', `data-id="${g.id}" aria-label="Remove goal"`)}</div>${bar(ok ? 1 : best / g.target, '#ff4f9a')}<small class="dim">${ok ? `Reached ${date(ok)}` : `Best so far: ${best ? goalAmount(g, best) : 'none'}`}</small></div>`; }).join('') || '<p class="dim">Choose a target, like a 100 kg squat.</p>'}</section>
   </main>${tabs('quests')}`;
 };
 
-V.body = () => { const cell = (m) => levelCell(m, m.xp > 0 ? `LV ${m.level}` : 'New', `<small class="${m.daysLeft != null && m.daysLeft <= 0 ? 'bad' : 'dim'}">${muscleNote(m)}</small>`); return `<header class="top"><span class="round ghost"></span><h1>Body</h1><span class="round ghost"></span></header><main>
+// A skill: one small bar for each goal, and the next one. Open, it shows them all.
+const openLadders = new Set(); // also holds 'muscles', the panel under the body
+const bestText = (s) => { const v = E.skillBest(s, { ex: state.ex, snap: state }), n = s.need; return !v ? '' : n.kg ? fmtW(v) : n.bodyweight ? (data.settings.bodyweight ? fmtMax(v * data.settings.bodyweight) : `${num(v, 2)} × body`) : n.reps ? plural(v, 'rep') : n.sec ? fmtSec(v) : n.min ? `${num(v, 0)} min` : n.km ? `${num(v, 1)} km` : `LV ${Math.floor(v)}`; };
+function ladderCard(l) {
+  const at = { ex: state.ex, snap: state }, steps = l.steps.map((s) => ({ ...s, on: state.unlocked[s.id], p: state.unlocked[s.id] ? 1 : E.skillProgress(s, at) })), done = steps.filter((s) => s.on).length, next = steps.find((s) => !s.on), open = openLadders.has(l.id), best = next && bestText(next);
+  return `<div class="ladder ${open ? 'open' : ''}">${btn('ladder', `<span class="between"><b>${esc(l.name)}</b><span class="dim small">${done}/${steps.length} ${icon('down', 16)}</span></span>
+    <span class="pips" aria-hidden="true">${steps.map((s) => `<i style="--p:${s.on || s === next ? s.p : 0}" class="${s.on ? 'on' : s === next ? 'next' : ''}"></i>`).join('')}</span>
+    <span class="between small"><span>${next ? `Next: <b>${esc(next.label)}${next.need.bodyweight && data.settings.bodyweight ? `, ${fmtMax(next.need.bodyweight * data.settings.bodyweight)}` : ''}</b>` : '<b>All goals reached</b>'}</span><span class="dim">${best ? `Best ${best}` : ''}</span></span>`, 'lhead', `data-id="${l.id}" aria-expanded="${open}"`)}
+    ${open ? `<div class="rungs">${steps.map((s) => `<div class="rung ${s.on ? 'on' : s === next ? 'next' : ''}"><span class="gem" style="--p:${s.p}">${s.on ? icon('check', 16) : s.n + 1}</span><span class="grow">${esc(s.label)}${s.need.bodyweight ? `<small class="dim">${data.settings.bodyweight ? `${fmtMax(s.need.bodyweight * data.settings.bodyweight)} for you` : 'Add your body weight in Settings'}</small>` : s.nick ? `<small class="dim">${esc(s.nick)}</small>` : ''}</span><small class="${s.on ? 'accent' : 'dim'}">${s.on ? date(s.on) : `${Math.floor(s.p * 100)}%`}</small></div>`).join('')}
+      ${l.ex ? btn('go', `${icon('next', 16)} Go to ${esc(E.getEx(l.ex).name)}`, 'text', `data-to="exercise" data-id="${l.ex}"`) : ''}</div>` : ''}</div>`;
+}
+// Only the highest new goal of each skill is worth a scene: a first 80 kg also gives the 40 and the 60.
+const topSkills = (list) => list.filter((s) => !list.some((x) => x.ladder === s.ladder && x.n > s.n));
+const afterSkill = (s) => { const l = E.ladders(data.settings)[s.trait].find((x) => x.id === s.ladder), n = l?.steps.find((x) => x.n > s.n); return n ? `Next: ${n.label[0].toLowerCase()}${n.label.slice(1)}` : 'Every goal of this skill is reached'; };
+V.body = () => { const open = openLadders.has('muscles'), low = state.paused ? 0 : levelList(state).filter((m) => m.last && m.daysLeft != null && m.daysLeft <= 0).length, cell = (m) => levelCell(m, m.xp > 0 ? `LV ${m.level}` : 'New', `<small class="${m.daysLeft != null && m.daysLeft <= 0 ? 'bad' : 'dim'}">${muscleNote(m)}</small>`); return `<header class="top"><span class="round ghost"></span><h1>Body</h1><span class="round ghost"></span></header><main>
   <section class="card"><h3>Muscle levels</h3>${levelMap(state.parts, 'wide')}
     <div class="scale-key" role="img" aria-label="Colors by level: ${TIERS.map(([n, , name]) => `${name} from ${n}`).join(', ')}">${TIERS.map(([n, color]) => `<span><i style="background:${color}"></i>LV ${n}</span>`).join('')}</div>
-    ${PART_GROUPS.map(([title, ids]) => `<h4>${title}</h4><div class="lgrid">${levelList(state).filter((m) => ids.includes(m.id)).map(cell).join('')}</div>`).join('')}
-    <h4>Heart</h4>${cell(levelList(state).at(-1))}</section>
+    <div class="ladder ${open ? 'open' : ''}">${btn('ladder', `<span class="between"><b>Level of each muscle</b><span class="small ${low ? 'bad' : 'dim'}">${low ? `${low} dropping ` : ''}${icon('down', 16)}</span></span>`, 'lhead', `data-id="muscles" aria-expanded="${open}"`)}
+    ${open ? `<div class="rungs">${PART_GROUPS.map(([title, ids]) => `<h4>${title}</h4><div class="lgrid">${levelList(state).filter((m) => ids.includes(m.id)).map(cell).join('')}</div>`).join('')}
+    <h4>Heart</h4>${cell(levelList(state).at(-1))}</div>` : ''}</div></section>
   <section class="card"><h3>Big lifts</h3><p class="dim small">Colored by your one-rep max compared with your body weight.</p>${Object.keys(E.T.strength.gold).map((id) => liftCard(id, true)).join('')}</section>
-  <section class="card"><h3>Life skills</h3><p class="dim small">What your training gives you outside the gym.</p></section>
-  ${Object.entries(TRAITS).map(([k, t]) => { const L = state.traits[k];
-    return `<section class="card tree" style="--c:${t.color}"><div class="between"><h3 style="color:${t.color}">${t.name}</h3><b>LV ${L.level}</b></div>${bar(L.progress, t.color)}
-    <div class="nodes">${(E.T.skills[k] || []).map((s) => { const on = state.unlocked[s.id], p = on ? 1 : E.skillProgress(s, { ex: state.ex, snap: state });
-      return `<div class="skill ${on ? 'on' : ''}"><span class="gem" style="--p:${p}">${icon(on ? 'bolt' : 'lock', 20)}</span><div class="grow"><b>${esc(s.name)}</b><small class="dim">${esc(s.text)}${s.need.bodyweight && !data.settings.bodyweight && !on ? ' (add your body weight in Settings)' : ''}</small></div><small class="${on ? 'accent' : 'dim'}">${on ? date(on) : Math.floor(p * 100) + '%'}</small></div>`; }).join('')}</div></section>`; }).join('')}
+  <section class="card"><h3>Life skills</h3><p class="dim small">Tap a skill to see all its goals.</p></section>
+  ${Object.entries(E.ladders(data.settings)).map(([k, list]) => { const L = state.traits[k], t = TRAITS[k];
+    return `<section class="card tree" style="--c:${t.color}"><div class="between"><h3 style="color:${t.color}">${t.name}</h3><b>LV ${L.level}</b></div>${bar(L.progress, t.color)}<div class="ladders">${list.map(ladderCard).join('')}</div></section>`; }).join('')}
   </main>${tabs('body')}`; };
 function muscleNote(m) {
   if (!m.last) return 'Not trained yet';
@@ -584,19 +625,41 @@ V.scores = () => {
   if (past.length) { board.push({ n: 'Last-week you', s: weeks[6].score, d: 'Full week' }, { n: 'Best-ever you', s: best, d: 'Your record week' }); }
   for (const f of data.friends) board.push({ n: f.n, s: f.w === weeks[7].k ? f.s : 0, d: f.w === weeks[7].k ? `Level ${f.l}` : 'No score this week', id: f.id });
   board.sort((a, b) => b.s - a.s);
-  return `<header class="top"><span class="round ghost"></span><h1>Scores</h1><span class="round ghost"></span></header><main>
-    <section class="score"><small>This week</small><b>${cur}</b><span>points</span>${past.length ? `<p class="${cur >= lastSoFar ? 'accent' : 'dim'}">${cur === lastSoFar ? 'Level with' : `${Math.abs(cur - lastSoFar)} ${cur > lastSoFar ? 'ahead of' : 'behind'}`} last week at this point</p>` : '<p class="dim">Your first week sets the score to beat.</p>'}</section>
-    <section class="card"><h3>Last 8 weeks</h3><div class="weeks">${weeks.map((w, i) => `<div class="${i === 7 ? 'on' : ''}"><small>${w.score || ''}</small><i style="height:${(w.score / max) * 90}px"></i><span>${new Date(w.start).getDate()}/${new Date(w.start).getMonth() + 1}</span></div>`).join('')}</div></section>
+  const runs = state.runs.filter((r) => r.end).slice(-6).reverse();
+  return `${questHead('scores')}
+    <section class="card"><div class="score"><small>This week</small><b>${cur}</b><span>points</span>${past.length ? `<p class="${cur >= lastSoFar ? 'accent' : 'dim'}">${cur === lastSoFar ? 'Level with' : `${Math.abs(cur - lastSoFar)} ${cur > lastSoFar ? 'ahead of' : 'behind'}`} last week at this point</p>` : '<p class="dim">Your first week sets the score to beat.</p>'}</div>
+      ${past.length ? `<div class="weeks" role="img" aria-label="Points of the last 8 weeks: ${weeks.map((w) => w.score).join(', ')}">${weeks.map((w, i) => `<div class="${i === 7 ? 'on' : ''}"><small>${w.score || ''}</small><i style="height:${(w.score / max) * 90}px"></i><span>${new Date(w.start).getDate()}/${new Date(w.start).getMonth() + 1}</span></div>`).join('')}</div>` : ''}</section>
     <section class="card"><h3>Leaderboard</h3>${board.map((b, i) => `<div class="rankrow ${b.me ? 'me' : ''}"><b class="pos">${i + 1}</b><span class="grow"><b>${esc(b.n)}</b><small class="dim">${esc(b.d)}</small></span><b>${b.s}</b>${b.id ? btn('dropFriend', icon('x', 16), 'mini', `data-id="${b.id}" aria-label="Remove ${esc(b.n)}"`) : ''}</div>`).join('')}
-      <div class="two">${btn('shareScore', 'Share my score', 'line')}${btn('addFriend', 'Add a friend', 'line')}</div><p class="dim small">Friends send you their score code each week. Automatic community scores will come with the online version.</p></section>
-    <section class="card"><h3>History</h3>${[...state.sessions].reverse().slice(0, 60).map((s) => btn('go', `<span class="grow"><b>${esc(s.name)}</b><small class="dim">${date(s.end)}</small></span><b>${state.results[s.id].score}</b>`, 'plain hist', `data-to="summary" data-id="${s.id}"`)).join('') || '<p class="dim">Your workouts will appear here.</p>'}</section>
-  </main>${tabs('scores')}`;
+      <div class="two">${btn('shareScore', 'Share my score', 'line')}${btn('addFriend', 'Add a friend', 'line')}</div></section>
+    <details class="card fold"><summary><h3 class="grow">Past workouts</h3><span class="dim small">${state.sessions.length}</span></summary>${[...state.sessions].reverse().slice(0, 60).map((s) => btn('go', `<span class="grow"><b>${esc(s.name)}</b><small class="dim">${date(s.end)}</small></span><b>${state.results[s.id].score}</b>`, 'plain hist', `data-to="summary" data-id="${s.id}"`)).join('') || '<p class="dim">Your workouts will appear here.</p>'}</details>
+    <details class="card fold"><summary><h3 class="grow">Past runs</h3><span class="dim small">${runs.length || ''}</span></summary>${runs.map((r) => `<div class="event">${icon(r.end === 'done' ? (r.boss?.win ? 'skull' : 'flame') : 'x', 20)}<span class="grow">Run ${r.n}: ${r.end === 'done' ? (r.boss?.win ? 'boss defeated' : 'complete') : `ended at ${r.sessions.length} of ${r.length}`}</span><b>${r.score}</b></div>`).join('') || '<p class="dim">Each week of training is a run. Finish all its workouts.</p>'}</details>
+  </main>${tabs('quests')}`;
 };
 
 let taps = 0;
+// ---------- account ----------
+const signing = { mode: 'create', email: '' };
+function signForm(only) {
+  const mode = only || signing.mode, fresh = mode === 'create';
+  return `${only ? '' : `<div class="seg">${[['create', 'Create account'], ['sign', 'Sign in']].map(([k, n]) => btn('signMode', n, mode === k ? 'on' : '', `data-k="${k}" aria-pressed="${mode === k}"`)).join('')}</div>`}
+    <form id="auth" class="col" data-mode="${mode}" novalidate><label class="field">Email<input name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(signing.email || cloud.email)}"></label>
+      <label class="field">Password${fresh ? ', 8 characters or more' : ''}<input name="password" type="password" autocomplete="${fresh ? 'new-password' : 'current-password'}"></label>
+      <p id="autherr" class="bad small" role="alert"></p>
+      <button type="submit" class="big">${fresh ? 'CREATE ACCOUNT' : 'SIGN IN'}</button></form>
+    ${fresh ? '' : btn('forgot', 'Forgot your password?', 'text center')}`;
+}
+V.account = () => `${head('Account')}<main>${cloud.on && cloud.status.state !== 'signin' ? `
+  <section class="card"><h3>${esc(cloud.email)}</h3><p id="cloud" class="dim small" role="status">${cloudLine()}</p>${btn('syncNow', 'Copy now', 'line')}</section>
+  <section class="card"><h3>On a new phone</h3><p class="dim small">Open the app, tap "I have an account" and sign in. Everything comes back.</p></section>
+  ${btn('signOut', 'Sign out', 'line')}${btn('deleteAccount', 'Delete my account', 'line danger')}` : `
+  <section class="card"><div><h3>${cloud.on ? 'Sign in again' : 'Keep your progress safe'}</h3><p class="dim small">${cloud.on ? 'The online copy has stopped. Your data is still on this phone.' : 'With a free account, your workouts are copied online. If you change or lose your phone, sign in and get them back.'}</p></div>${signForm(cloud.on ? 'sign' : '')}</section>
+  ${cloud.on ? btn('signOut', 'Sign out', 'line') : ''}`}
+  <p class="dim small">${APP.name} also works without an account and without internet. The online copy has your name, body weight, workouts and goals. It is stored with Google Firebase, and the person who runs ${APP.name} could see it.</p></main>`;
+
 V.settings = () => {
   const s = data.settings, table = { ...E.T.steps[U()], ...(s.steps?.[U()] || {}) };
   return `${head('Settings')}<main>
+    ${btn('go', `${icon('shield', 24)}<span class="grow"><b>${cloud.on ? esc(cloud.email) : 'Create a free account'}</b><small class="dim" ${cloud.on ? 'id="cloud"' : ''}>${cloud.on ? cloudLine() : 'Or sign in, to keep your progress online.'}</small></span>${icon('next', 20)}`, 'card acct', 'data-to="account"')}
     <section class="card"><label class="field">Name<input data-i="name" maxlength="24" autocomplete="off" value="${esc(data.profile.name)}" placeholder="${APP.noName}"></label>
       <div class="field">Sex${sexSeg()}</div>
       <div class="field">Weights in${unitSeg()}</div>
@@ -605,9 +668,10 @@ V.settings = () => {
     <section class="card"><h3>Colors</h3><div class="themes">${Object.entries(THEMES).map(([id, t]) => { const on = (s.theme || DEFAULT_THEME) === id; return btn('theme', `<i style="--a:${t.accent};--b:${t.second}"></i>${t.name}`, on ? 'on' : '', `data-id="${id}" aria-pressed="${on}"`); }).join('')}</div></section>
     <section class="card"><h3>Smallest weight step (${U()})</h3><div class="grid2">${Object.keys(table).map((k) => `<label class="field">${k === 'other' ? 'Other' : k}<input inputmode="decimal" data-c="step" data-k="${k}" value="${num(table[k])}"></label>`).join('')}</div></section>
     <section class="card"><h3>Holiday or injury</h3><p class="dim small">Freezes your levels and your run until you come back.</p>${state.paused ? btn('endBreak', 'End my break', 'line on') : btn('startBreak', 'Start a break', 'line')}</section>
-    <section class="card"><h3>Backup</h3><p class="dim small">Your data stays on this phone only. Save a copy in iCloud Drive or Files from time to time.</p>
+    <section class="card"><h3>Backup</h3><p class="dim small">${cloud.on ? 'Your data is copied to your account. You can also keep a file.' : 'Your data stays on this phone only. Save a copy in iCloud Drive or Files from time to time, or create an account.'}</p>
       <div class="two">${btn('backup', 'Export', 'line')}<label class="line filebtn">Import<input type="file" accept=".json,application/json" data-c="import"></label></div></section>
     <section class="card"><h3>Share the app</h3><p class="dim small">Friends get their own empty copy. They never see your data.</p>${btn('shareApp', 'Share link', 'line')}</section>
+    ${APP.dev ? btn('go', `${icon('dev', 18)} Developer panel`, 'line', 'data-to="dev"') : ''}
     ${s.lab ? btn('go', 'Tuning lab', 'line', 'data-to="lab"') : ''}
     ${btn('reset', 'Erase everything', 'line danger')}
     <p class="dim small center">Illustrations: Workout Guide by Bryl Lim and Everkinetic, CC BY-SA 4.0.<br><button class="text dim" data-a="version">${APP.name} ${APP.version}</button></p></main>`;
@@ -620,12 +684,12 @@ V.lab = () => `${head('Tuning lab')}<main><p class="dim small">Write only the va
   <details class="card"><summary>All default values</summary><pre>${esc(JSON.stringify(TUNING, null, 2))}</pre></details></main>`;
 
 // ---------- developer panel ----------
-V.dev = () => `<header class="top"><span class="round ghost"></span><h1>Developer</h1><span class="round ghost"></span></header><main>
+V.dev = () => `${head('Developer')}<main>
   <div class="note">${icon('shield', 20)}<span><b>Your real data is safe.</b> Simulations run on a copy that is never saved. Tap Stop at the top to get your data back.</span></div>
   ${SECTIONS.map((s) => `<section class="card"><div><h3>${s.title}</h3>${s.note ? `<p class="dim small">${s.note}</p>` : ''}</div><div class="devlist">${s.rows.map(([id, name, text]) => btn('dev', `<span class="grow"><b>${name}</b><small class="dim">${text}</small></span>${icon('play', 20)}`, 'devrow', `data-id="${id}"${s.test ? ' data-test="1"' : ''}`)).join('')}</div></section>`).join('')}
   <section class="card"><div><h3>Planned, not built yet</h3></div><div class="devlist">${NOT_BUILT.map(([name, text]) => `<div class="devrow"><span class="grow"><b>${name}</b><small class="dim">${text}</small></span></div>`).join('')}</div></section>
   ${btn('go', 'Tuning lab: change the numbers', 'line', 'data-to="lab"')}
-  </main>${tabs('dev')}`;
+  </main>${tabs('')}`;
 const testBar = () => (real ? `<div class="testbar"><span class="grow"><b>Test mode</b>, nothing is saved${jump ? `. Date: ${date(Date.now())}` : ''}</span>${btn('stopTest', 'Stop', '')}</div>` : '');
 const devApp = {
   get data() { return data; }, set data(d) { data = d; }, get E() { return E; }, get state() { return state; },
@@ -663,7 +727,7 @@ function render(keep = false) {
 }
 function go(name, params = {}) { route().y = scrollY; stack.push({ name, ...params }); render(); }
 function back() { if (route().edit) { route().edit = false; return render(true); } if (stack.length > 1) stack.pop(); else stack = [{ name: 'home' }]; render(); }
-const reset = (name, params = {}) => { stack = ['home', 'workouts', 'quests', 'body', 'scores', 'dev'].includes(name) ? [{ name }] : [{ name: 'home' }, { name, ...params }]; render(); };
+const reset = (name, params = {}) => { stack = ['home', 'quests', 'body', 'scores'].includes(name) ? [{ name }] : [{ name: 'home' }, { name, ...params }]; render(); };
 // An illustration that cannot load shows the body map instead.
 document.addEventListener('error', (ev) => { if (ev.target.tagName === 'IMG') ev.target.parentElement.classList.add('noimg'); }, true);
 
@@ -725,7 +789,7 @@ function scenesFor(r) {
   if (r.boss?.win) out.push({ kind: 'boss', title: 'Boss defeated', text: r.boss.name, sub: `+${E.T.boss.xp} XP`, color: '#ff5555' });
   if (r.runDone) out.push({ kind: 'run', title: 'Run complete', text: `Run ${r.run.n}`, sub: 'You finished the whole week.', color: '#ffc233' });
   for (const g of r.goals) out.push({ kind: 'goal', title: 'Main goal reached', text: goalText(g), sub: `+${E.T.goalXp} XP`, color: '#ff4f9a' });
-  for (const s of r.skills) out.push({ kind: 'skill', title: 'Skill unlocked', text: s.name, sub: s.text, color: TRAITS[Object.keys(E.T.skills).find((k) => E.T.skills[k].some((x) => x.id === s.id))].color });
+  for (const s of topSkills(r.skills)) out.push({ kind: 'skill', title: 'Skill unlocked', text: s.text, sub: afterSkill(s), color: TRAITS[s.trait].color });
   const rk = (l) => E.rank(l.level);
   if (rk(r.after.player) !== rk(r.before.player)) out.push({ kind: 'rank', title: 'New rank', text: rk(r.after.player), sub: `Player level ${r.after.player.level}`, color: THEME.accent });
   const was = levelList(r.before);
@@ -770,11 +834,12 @@ const A = {
   introTo: (d) => introGo(d.to),
   introDive: () => { data.settings.bodyweight ??= FIRST_BW[U()] * E.unitKg(U()); persist(); return dive(() => introGo('character'), data.settings.sound); },
   // A website cannot open the Share menu of Safari. The menu of navigator.share() has no "Add to Home Screen" (checked on the iPhone 18 Pro simulator, 2026-12-20), so this shows where to tap.
-  install: () => sheet('Add IRONVOLT to your iPhone', `<ol class="howto">
+  install: () => sheet(`Add ${APP.name} to your iPhone`, `<ol class="howto">
     <li><span class="keys">${icon('menu')}${icon('dots')}</span><span>Tap the <b>menu</b> next to the web address</span></li>
     <li><span class="keys">${icon('share')}</span><span>Tap <b>Share</b></span></li>
     <li><span class="keys">${icon('addhome')}</span><span>Tap <b>Add to Home Screen</b>. If you don't see it, tap <b>View More</b> ${icon('down', 16)}</span></li></ol>
     <p class="dim">Already see ${icon('share', 16)} in Safari's bar? Start from step 2. Do this before START: progress made here does not move to the installed app.</p>`, [['', 'Got it', 'big']]),
+  ladder: (d) => { if (!openLadders.delete(d.id)) openLadders.add(d.id); render(true); },
   allBars: () => { allBars = !allBars; render(true); },
   introSkip: () => { data.profile.name = ''; data.profile.sex = 'm'; data.settings.bodyweight = FIRST_BW[U()] * E.unitKg(U()); changed(); introGo('goals'); },
   introGoal: (d) => {
@@ -986,7 +1051,7 @@ const A = {
       const w = { id: uid(), name: draft.title.trim() || areaNames(draft.m) || 'My workout', items }, s = getSplit(draft.split);
       data.workouts.push(w);
       const text = s ? place(s, w.id, draft.day) : `${w.name} created.`;
-      changed(); stack = [{ name: 'workouts' }, ...(s ? [{ name: 'split', id: s.id }] : []), { name: 'overview', workoutId: w.id }]; render();
+      changed(); stack = [{ name: 'home' }, { name: 'workouts' }, ...(s ? [{ name: 'split', id: s.id }] : []), { name: 'overview', workoutId: w.id }]; render();
       return toast(text);
     }
     if (mode === 'add') { getWorkout(id).items.push(...items); changed(); } else { data.active.items.push(...items.map((i) => liveItem(i, true))); persist(); }
@@ -1062,6 +1127,34 @@ const A = {
     const id = d.id.split(':')[1];
     await playScenes(id === 'all' ? Object.values(SCENES) : [SCENES[id]], data.settings.sound);
   },
+  // account
+  signMode: (d) => { signing.email = $('#auth').email.value; signing.mode = d.k; render(true); },
+  auth: async () => {
+    if (real) return toast('Stop the test mode first.');
+    const f = $('#auth'), b = $('button', f), err = $('#autherr'), mode = f.dataset.mode, first = !data.onboarded;
+    if (b.disabled) return;
+    signing.email = f.email.value.trim(); b.disabled = true; err.textContent = '';
+    try {
+      await cloud[mode === 'create' ? 'create' : 'signIn'](f.email.value, f.password.value);
+      document.activeElement?.blur();
+      if (first && !data.onboarded) { introGo('poster'); return toast(cloud.status.state === 'ok' ? 'Signed in. This account is still empty: tap START.' : 'Signed in, but the copy could not be read. Try again with internet.'); }
+      if (first) reset('home'); else render();
+      toast(mode === 'create' ? 'Account created.' : 'Signed in.');
+    } catch (e) { err.textContent = e.code ? e.message : 'Something went wrong. Try again.'; } finally { b.disabled = false; }
+  },
+  forgot: async () => {
+    const email = $('#auth').email.value.trim(), err = $('#autherr');
+    try { await cloud.forgot(email); err.textContent = ''; sheet('Check your emails', `<p class="dim">If ${esc(email)} has an account, a link to choose a new password is on its way. Look in the spam folder too.</p>`, [['', 'OK', 'big']]); } catch (e) { err.textContent = e.message; }
+  },
+  syncNow: () => (real ? toast('Stop the test mode first.') : cloud.sync().catch(() => {})),
+  signOut: async () => { if (await sheet('Sign out?', '<p class="dim">Your workouts stay on this phone, but they are no longer copied online.</p>', [['', 'Stay signed in', 'big'], ['yes', 'Sign out', 'line danger']])) { await cloud.leave(); render(true); toast('Signed out.'); } },
+  deleteAccount: async () => {
+    if (real) return toast('Stop the test mode first.');
+    let pass = '';
+    if (!(await sheet('Delete your account?', `<p class="dim">Your account and its online copy are deleted for good. Your workouts stay on this phone.</p><label class="field">Your password<input id="delpass" type="password" autocomplete="current-password"></label>`, [['', 'Keep my account', 'big'], ['yes', 'Delete my account', 'line danger']], () => { pass = $('#delpass').value; return !!pass; }))) return;
+    try { await cloud.remove(pass); render(true); toast('Account deleted.'); } catch (e) { toast(e.code ? e.message : 'Something went wrong. Try again.'); }
+  },
+  keepSafe: async () => { const v = await sheet('Keep your progress safe', '<p class="dim">Your workouts are only on this phone.</p>', [['account', 'Create a free account', 'big'], ['file', 'Save a file instead'], ['', 'Later', 'text']]); if (v === 'account') go('account'); else if (v) A.backup(); },
   stopTest: () => { testMode(false); reset('dev'); toast('Your real data is back.'); },
   // settings
   sound: () => { data.settings.sound = !data.settings.sound; persist(); render(true); },
@@ -1069,7 +1162,7 @@ const A = {
   endBreak: () => { data.pauses.forEach((p) => { p.to ??= Date.now(); }); changed(); render(true); toast('Welcome back.'); },
   backup: async () => { if (real) return toast('Stop the test mode first.'); try { await exportBackup(data); data.sessionsAtBackup = data.sessions.length; persist(); render(true); toast('Backup created.'); } catch { toast('Backup not saved.'); } },
   shareApp: () => shareText(location.href.split(/[?#]/)[0], 'Link copied.'),
-  reset: async () => { if (await sheet('Erase everything?', '<p class="dim">All workouts, levels and goals on this phone will be deleted. This cannot be undone. Export a backup first if you may want them back.</p>', [['', 'Keep my data', 'big'], ['yes', 'Erase everything', 'line danger']])) { rebuildWith(freshData(createEngine())); } },
+  reset: async () => { if (await sheet('Erase everything?', '<p class="dim">All workouts, levels and goals on this phone will be deleted. ' + (cloud.on ? 'You will be signed out. Your online copy stays: sign in to get it back.' : 'This cannot be undone. Export a backup first if you may want them back.') + '</p>', [['', 'Keep my data', 'big'], ['yes', 'Erase everything', 'line danger']])) { await cloud.leave(); rebuildWith(freshData(createEngine())); } },
   version: () => { if (++taps >= 7) { taps = 0; data.settings.lab = !data.settings.lab; persist(); render(true); toast(data.settings.lab ? 'Tuning lab unlocked.' : 'Tuning lab hidden.'); } },
   labSave: () => {
     let t; try { t = JSON.parse($('#labtext').value || '{}'); if (!t || typeof t !== 'object' || Array.isArray(t)) throw 0; } catch { return toast('The text is not valid JSON. Check commas and quotes.'); }
@@ -1156,8 +1249,12 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('input', (ev) => { const f = I[ev.target.dataset.i]; if (f) f(ev.target); });
 document.addEventListener('change', (ev) => { const f = C[ev.target.dataset.c]; if (f) f(ev.target); });
 document.addEventListener('focusin', (ev) => { if (ev.target.dataset.i === 'set') setTimeout(() => ev.target.select?.(), 0); });
+document.addEventListener('submit', (ev) => { ev.preventDefault(); if (ev.target.id === 'auth') A.auth(); });
+addEventListener('online', () => { if (data) cloud.sync().catch(() => {}); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden || !data) return;
+  if (!data) return;
+  cloud.sync().catch(() => {}); // when leaving too: the phone may close the app
+  if (document.hidden) return;
   if (data.active) keepAwake();
   recalc();
   if (!document.activeElement?.matches('input,textarea,select')) render(true);
@@ -1186,6 +1283,7 @@ async function warmImages(ids) {
   render();
   if (failed) toast('Saving is blocked in this browser. Your progress will not be kept.');
   if (data.onboarded) protectStorage();
+  cloud.start().then(() => { if (cloud.on && route().name === 'home') render(true); }).catch(() => {});
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => {
       if (navigator.serviceWorker.controller) warmImages();

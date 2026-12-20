@@ -264,7 +264,7 @@ export function createEngine(overrides = {}, custom = []) {
     const programs = (data.programs || []).map((p) => ({ ...p, done: 0, lastWeek: null, size: T.programs[p.kind].weeks * T.programs[p.kind].days.length / (T.programs[p.kind].perWeek === 1 ? T.programs[p.kind].weeks : 1) }));
     const ex = {};        // per exercise: xp, records, history
     const unlocked = {};  // skill id -> time
-    const goalsDone = {};
+    const goalsDone = {}, skillList = Object.values(ladders(data.settings)).flat().flatMap((l) => l.steps);
     const weeks = {};
     const results = {};
     const runs = [];
@@ -476,7 +476,7 @@ export function createEngine(overrides = {}, custom = []) {
 
       const after = snapshot();
       const skills = [];
-      for (const sk of Object.values(T.skills).flat()) {
+      for (const sk of skillList) {
         if (!unlocked[sk.id] && skillProgress(sk, { ex, snap: after }) >= 1) { unlocked[sk.id] = s.end; skills.push(sk); }
       }
       const score = Math.round(effort + extra);
@@ -517,20 +517,31 @@ export function createEngine(overrides = {}, custom = []) {
 
   const goalValue = (set, kind) => (kind === 'w' ? (set.r > 0 || set.s > 0 ? set.w || 0 : 0) : set[kind] || 0);
 
-  function skillProgress(sk, { ex, snap }) {
-    const n = sk.need;
-    if (n.trait) return clamp((snap.traits[n.trait].level - 1 + snap.traits[n.trait].progress) / (n.level - 1), 0, 1);
-    if (n.muscle) return clamp((snap.muscles[n.muscle].level - 1 + snap.muscles[n.muscle].progress) / (n.level - 1), 0, 1);
-    let best = 0;
-    for (const id of n.any) {
-      const mx = ex[id]?.max || {};
-      if (n.reps) best = Math.max(best, (mx.r || 0) / n.reps);
-      if (n.sec) best = Math.max(best, (mx.s || 0) / n.sec);
-      if (n.min) best = Math.max(best, (mx.s || 0) / 60 / n.min);
-      if (n.km) best = Math.max(best, (mx.km || 0) / n.km);
-      if (n.bodyweight) best = Math.max(best, (mx.bodyweight || 0) / n.bodyweight);
-    }
-    return clamp(best, 0, 1);
+  // The ladders of T.skills with their goals in order, in the unit of the user: { strength: [{ id, name, ex, steps: [{ id, label, text, need }] }], ... }
+  // A goal in times the body weight takes its place between the others.
+  function ladders(settings = {}) {
+    const unit = settings.unit === 'lb' ? 'lb' : 'kg', u = unitKg(unit), bw = settings.bodyweight || 75, many = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const goals = (l, under) => {
+      const label = { kg: (v) => `${under ? '+' : ''}${v} ${unit}`, bodyweight: (v) => (v === 1 ? 'Your body weight' : `${v} × body weight`), reps: (v) => many(v, 'rep'), sec: (v) => (v < 120 ? `${v} seconds` : `${v / 60} minutes`), min: (v) => `${v} minutes`, km: (v) => (v === 21.1 ? 'Half marathon' : v === 42.2 ? 'Marathon' : `${v} km`), level: (v) => `Level ${v}` };
+      return Object.keys(label).flatMap((k) => (l[k === 'kg' ? unit : k] || []).map((v) => ({
+        id: `${k === 'kg' ? unit : k}${v}`, at: k === 'kg' ? v * u : k === 'bodyweight' ? v * bw : v, label: under ? `${under} ${label[k](v)}` : label[k](v), nick: l.names?.[`${k}${v}`],
+        need: k === 'level' ? { trait: l.trait, level: v } : { any: l.any, [k]: k === 'kg' ? v * u : v },
+      }))).sort((a, b) => a.at - b.at);
+    };
+    return Object.fromEntries(Object.entries(T.skills).map(([trait, list]) => [trait, list.map((l) => {
+      const all = [...goals(l), ...(l.more ? goals(l.more, l.more.name).map((g) => ({ ...g, id: 'more-' + g.id })) : [])];
+      return { id: l.id, name: l.name, ex: l.any?.length && l.id !== 'cardio' ? l.any[0] : null, steps: all.map((g, n) => ({ ...g, id: `${l.id}-${g.id}`, ladder: l.id, trait, n, text: l.trait ? `${l.name} ${g.need.level}` : `${l.name}: ${(g.label[0].toLowerCase() + g.label.slice(1)).replace(/(\d) (?=[a-z])/g, '$1\u00a0')}` })) };
+    })]));
+  }
+  // Best result for a goal, in its own unit.
+  function skillBest({ need: n }, { ex, snap }) {
+    if (n.trait) return snap.traits[n.trait].level + snap.traits[n.trait].progress;
+    const of = { kg: 'w', bodyweight: 'bodyweight', reps: 'r', sec: 's', min: 's', km: 'km' }, k = Object.keys(of).find((x) => n[x]), best = Math.max(0, ...n.any.map((id) => ex[id]?.max?.[of[k]] || 0));
+    return k === 'min' ? best / 60 : best;
+  }
+  function skillProgress(sk, at) {
+    const n = sk.need, v = skillBest(sk, at), p = n.trait ? (v - 1) / (n.level - 1) : v / (n.kg || n.bodyweight || n.reps || n.sec || n.min || n.km);
+    return p > 1 - 1e-6 ? 1 : Math.max(0, p);
   }
 
   // ---------- suggestions ----------
@@ -902,6 +913,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

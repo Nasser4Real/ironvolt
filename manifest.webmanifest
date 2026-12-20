@@ -1,6 +1,6 @@
 {
-  "name": "IRONVOLT",
-  "short_name": "IRONVOLT",
+  "name": "VOLTT",
+  "short_name": "VOLTT",
   "description": "Train, level up, unlock skills.",
   "start_url": "./index.html",
   "scope": "./",

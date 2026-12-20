@@ -5,7 +5,7 @@
 //  The same values can be tried live in Settings > Tuning lab.
 // ============================================================================
 
-export const APP = { noName: 'No name', name: 'IRONVOLT', version: '0.1.0',
+export const APP = { noName: 'No name', name: 'VOLTT', version: '0.1.0',
   dev: true, // the Dev tab, with every animation and simulation. Put false before sharing the app.
 };
 
@@ -299,38 +299,39 @@ export const TUNING = {
   ],
 
   // ---- SKILLS TO UNLOCK ---------------------------------------------------------------------------
-  // need: { any: [exercise ids], reps | sec | km | min } | { any, bodyweight: times your weight }
-  //       | { trait, level } | { muscle, level }
+  // Each line is a ladder: one exercise (or several that count the same) and its goals, from the easiest to the hardest.
+  // Goals: kg and lb (weight lifted once), bodyweight (times your weight, placed between the others), reps, sec, min, km, or the level of a life skill.
+  // more: what comes after. names: a nickname for some goals.
   skills: {
     strength: [
-      { id: 'pushup20',   name: 'Solid Base',      text: '20 push-ups in a row',               need: { any: ['push-up'], reps: 20 } },
-      { id: 'pullup1',    name: 'Above the Bar',   text: 'Your first pull-up or chin-up',      need: { any: ['pull-up', 'chin-up', 'neutral-grip-pull-up'], reps: 1 } },
-      { id: 'bench1',     name: 'Own Weight',      text: 'Bench press your body weight',       need: { any: ['bench-press'], bodyweight: 1 } },
-      { id: 'pullup10',   name: 'Gravity Rebel',   text: '10 pull-ups in a row',               need: { any: ['pull-up', 'neutral-grip-pull-up'], reps: 10 } },
-      { id: 'squat15',    name: 'Pillar',          text: 'Squat 1.5 times your body weight',   need: { any: ['squat'], bodyweight: 1.5 } },
-      { id: 'dead2',      name: 'Earth Mover',     text: 'Deadlift twice your body weight',    need: { any: ['deadlift', 'sumo-deadlift', 'trap-bar-deadlift'], bodyweight: 2 } },
-      { id: 'dragon',     name: 'Dragon Flag',     text: '5 dragon flags in a row',            need: { any: ['dragon-flag'], reps: 5 } },
+      { id: 'bench',  name: 'Bench Press',    any: ['bench-press'], kg: [40, 60, 80, 100, 120, 140, 160], lb: [95, 135, 185, 225, 275, 315, 365], bodyweight: [1, 1.5], names: { bodyweight1: 'Own Weight' } },
+      { id: 'squat',  name: 'Squat',          any: ['squat'], kg: [40, 60, 80, 100, 120, 140, 160, 180, 200], lb: [95, 135, 185, 225, 275, 315, 365, 405, 455], bodyweight: [1, 1.5, 2], names: { 'bodyweight1.5': 'Pillar' } },
+      { id: 'dead',   name: 'Deadlift',       any: ['deadlift', 'sumo-deadlift', 'trap-bar-deadlift'], kg: [60, 80, 100, 120, 140, 160, 180, 200, 220], lb: [135, 185, 225, 275, 315, 365, 405, 455, 495], bodyweight: [1, 1.5, 2, 2.5], names: { bodyweight2: 'Earth Mover' } },
+      { id: 'press',  name: 'Overhead Press', any: ['overhead-press'], kg: [30, 40, 50, 60, 70, 80, 100], lb: [65, 95, 115, 135, 155, 185, 225], bodyweight: [0.5, 0.75, 1] },
+      { id: 'row',    name: 'Barbell Row',    any: ['barbell-row'], kg: [40, 60, 80, 100, 120, 140], lb: [95, 135, 185, 225, 275, 315], bodyweight: [1] },
+      { id: 'pullup', name: 'Pull-up',        any: ['pull-up', 'chin-up', 'neutral-grip-pull-up', 'weighted-pull-up', 'weighted-chin-up'], reps: [1, 3, 5, 8, 10, 12, 15, 20], names: { reps1: 'Above the Bar', reps10: 'Gravity Rebel' },
+        more: { name: 'Weighted', any: ['weighted-pull-up', 'weighted-chin-up'], kg: [10, 20, 30, 40], lb: [25, 45, 70, 90] } },
+      { id: 'dip',    name: 'Dip',            any: ['dip', 'chest-dip', 'weighted-dip'], reps: [1, 5, 10, 15, 20, 30], more: { name: 'Weighted', any: ['weighted-dip'], kg: [10, 20, 40, 60], lb: [25, 45, 90, 135] } },
+      { id: 'pushup', name: 'Push-up',        any: ['push-up'], reps: [5, 10, 20, 30, 40, 50, 75, 100], names: { reps20: 'Solid Base' } },
+      { id: 'abs',    name: 'Hanging Leg Raise', any: ['hanging-leg-raise'], reps: [5, 10, 15, 20], more: { name: 'Dragon flag', any: ['dragon-flag'], reps: [1, 5], names: { reps5: 'Dragon Flag' } } },
     ],
     endurance: [
-      { id: 'plank60',    name: 'Still as Steel',  text: 'Plank for 60 seconds',               need: { any: ['plank'], sec: 60 } },
-      { id: 'cardio30',   name: 'Second Wind',     text: '30 minutes of cardio without stopping', need: { any: ['running', 'cycling', 'rowing', 'swimming', 'elliptical', 'stair-climber', 'assault-bike', 'skierg', 'jump-rope'], min: 30 } },
-      { id: 'run5',       name: 'Five Alive',      text: 'Run 5 km',                           need: { any: ['running'], km: 5 } },
-      { id: 'endur6',     name: 'Big Engine',      text: 'Reach Endurance level 6',            need: { trait: 'endurance', level: 6 } },
-      { id: 'plank180',   name: 'Monument',        text: 'Plank for 3 minutes',                need: { any: ['plank'], sec: 180 } },
-      { id: 'run10',      name: 'Night Runner',    text: 'Run 10 km',                          need: { any: ['running'], km: 10 } },
+      { id: 'run',    name: 'Running',        any: ['running'], km: [1, 3, 5, 10, 15, 21.1, 42.2], names: { km5: 'Five Alive', km10: 'Night Runner' } },
+      { id: 'cardio', name: 'Cardio without stopping', any: ['running', 'cycling', 'rowing', 'swimming', 'elliptical', 'stair-climber', 'assault-bike', 'skierg', 'jump-rope'], min: [10, 20, 30, 45, 60, 90], names: { min30: 'Second Wind' } },
+      { id: 'plank',  name: 'Plank',          any: ['plank'], sec: [30, 60, 90, 120, 180, 300], names: { sec60: 'Still as Steel', sec180: 'Monument' } },
+      { id: 'engine', name: 'Endurance level', trait: 'endurance', level: [3, 6, 10, 15], names: { level6: 'Big Engine' } },
     ],
     mobility: [
-      { id: 'mob2',       name: 'Loosened Up',     text: 'Reach Flexibility level 2',          need: { trait: 'mobility', level: 2 } },
-      { id: 'fold60',     name: 'Folding Knife',   text: 'Hold a forward fold for 60 seconds', need: { any: ['seated-forward-fold-stretch', 'hamstring-stretch'], sec: 60 } },
-      { id: 'cossack8',   name: 'Side Winder',     text: '8 Cossack squats in a row',          need: { any: ['cossack-squat'], reps: 8 } },
-      { id: 'mob5',       name: 'Elastic',         text: 'Reach Flexibility level 5',          need: { trait: 'mobility', level: 5 } },
+      { id: 'fold',   name: 'Forward fold',   any: ['seated-forward-fold-stretch', 'hamstring-stretch'], sec: [30, 60, 90, 120], names: { sec60: 'Folding Knife' } },
+      { id: 'cossack', name: 'Cossack Squat', any: ['cossack-squat'], reps: [3, 5, 8, 12], names: { reps8: 'Side Winder' } },
+      { id: 'supple', name: 'Flexibility level', trait: 'mobility', level: [2, 5, 10, 15], names: { level2: 'Loosened Up', level5: 'Elastic' } },
     ],
     balance: [
-      { id: 'side45',     name: 'Tightrope',       text: 'Side plank for 45 seconds',          need: { any: ['side-plank'], sec: 45 } },
-      { id: 'slrdl10',    name: 'Flamingo',        text: '10 single-leg Romanian deadlifts',   need: { any: ['single-leg-romanian-deadlift'], reps: 10 } },
-      { id: 'pistol1',    name: 'One-Leg Wonder',  text: 'Your first pistol squat',            need: { any: ['pistol-squat'], reps: 1 } },
-      { id: 'lsit15',     name: 'Levitation',      text: 'L-sit for 15 seconds',               need: { any: ['l-sit-hold'], sec: 15 } },
-      { id: 'hspu1',      name: 'Upside Down',     text: 'Your first handstand push-up',       need: { any: ['wall-handstand-push-up', 'handstand-push-up'], reps: 1 } },
+      { id: 'side',   name: 'Side Plank',     any: ['side-plank'], sec: [20, 45, 60, 90], names: { sec45: 'Tightrope' } },
+      { id: 'sldl',   name: 'Single-Leg Deadlift', any: ['single-leg-romanian-deadlift'], reps: [5, 10, 15], names: { reps10: 'Flamingo' } },
+      { id: 'pistol', name: 'Pistol Squat',   any: ['pistol-squat'], reps: [1, 3, 5, 10], names: { reps1: 'One-Leg Wonder' } },
+      { id: 'lsit',   name: 'L-sit',          any: ['l-sit-hold'], sec: [5, 10, 15, 30], names: { sec15: 'Levitation' } },
+      { id: 'hspu',   name: 'Handstand Push-up', any: ['wall-handstand-push-up', 'handstand-push-up'], reps: [1, 3, 5, 10], names: { reps1: 'Upside Down' } },
     ],
   },
 

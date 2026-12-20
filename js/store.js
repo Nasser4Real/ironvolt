@@ -3,6 +3,7 @@ import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, INST
 import { dayKey, spread, canDo } from './engine.js';
 export { canDo };
 
+// 'ironvolt' is the first name of the app. It stays here and in the backup files: another name would lose the data already on the phones.
 const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
 export const DATA_VERSION = 5;
 
@@ -180,6 +181,8 @@ async function tx(mode, fn) {
   });
 }
 export const load = () => tx('readonly', (s) => s.get(KEY));
+// The account of this phone. Kept apart, so it is never in a backup file.
+export const accountStore = { get: () => tx('readonly', (s) => s.get('account')), set: (me) => tx('readwrite', (s) => s.put(me && JSON.parse(JSON.stringify(me)), 'account')) };
 
 // Writes run one after the other so an older save can never land after a newer one.
 let queue = Promise.resolve();
@@ -219,7 +222,7 @@ export function readBackup(text, engine) {
 
 export async function exportBackup(data) {
   const body = JSON.stringify({ app: 'ironvolt', exported: new Date().toISOString(), data });
-  const name = `ironvolt-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const name = `voltt-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([body], name, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
     await navigator.share({ files: [file], title: name }); // throws if cancelled

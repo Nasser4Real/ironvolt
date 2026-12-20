@@ -36,7 +36,14 @@ for (const r of STARTER_SPLITS) {
 }
 ok(STARTER_PLAN.every((id) => splits.some((r) => r.id === id)), 'starter plan');
 for (const k of Object.keys(TUNING.exercises)) ok(E.getEx(k), 'override exists ' + k);
-for (const s of Object.values(TUNING.skills).flat()) for (const id of s.need.any || []) ok(E.getEx(id), 'skill exercise ' + id);
+for (const settings of [KG, LBS, { unit: 'kg', bodyweight: 60 }, { unit: 'kg', bodyweight: 110 }, undefined]) {
+  const all = Object.values(E.ladders(settings)).flat(), steps = all.flatMap((l) => l.steps); ok(new Set(steps.map((s) => s.id)).size === steps.length && all.length === 21, 'skill goals have their own id', all.length);
+  for (const s of steps) { for (const id of s.need.any || []) ok(E.getEx(id), 'skill exercise ' + id); ok(s.label && !/undefined|NaN/.test(s.label + s.text) && Object.keys(s.need).length === 2, 'skill goal ' + s.id, s); }
+  for (const l of all) ok(l.steps.length > 2 && l.steps.every((s, i) => !i || s.id.includes('more') !== l.steps[i - 1].id.includes('more') || s.at >= l.steps[i - 1].at), 'goals in order ' + l.id);
+}
+{ const order = (bw) => E.ladders({ unit: 'kg', bodyweight: bw }).strength[0].steps.map((s) => s.label).join(', ');
+  ok(order(75) === '40 kg, 60 kg, Your body weight, 80 kg, 100 kg, 1.5 × body weight, 120 kg, 140 kg, 160 kg', 'the body weight goes in between', order(75)); ok(order(105).startsWith('40 kg, 60 kg, 80 kg, 100 kg, Your body weight, 120 kg'), 'heavier: later', order(105));
+  const L = E.ladders(LBS).strength; ok(L[0].steps[1].label === '135 lb' || L[0].steps[0].label === '95 lb', 'pounds', L[0].steps[0]); ok(L.find((l) => l.id === 'pullup').steps.at(-1).label === 'Weighted +90 lb', 'weighted pull-ups', L.find((l) => l.id === 'pullup').steps.at(-1)); }
 
 // levels
 const c = E.T.curves.muscle;
@@ -91,7 +98,7 @@ const many = S(0, [['bench-press', 'heavy', R(80, ...Array(12).fill(6))]]);
 near(E.derive(D([many]), T0).results[many.id].gains.chest, 2 * 10.4 + 9 * 10 + 5, 'soft cap');
 const runx = S(0, [['running', 'steady', [{ s: 1800, km: 5 }]]]);
 let d = E.derive(D([runx]), T0);
-near(d.results[runx.id].gains.cardio, 75, 'cardio xp'); ok(d.unlocked.run5 && d.unlocked.cardio30 && !d.unlocked.run10, 'run skills');
+near(d.results[runx.id].gains.cardio, 75, 'cardio xp'); ok(d.unlocked['run-km5'] && d.unlocked['cardio-min30'] && !d.unlocked['run-km10'], 'run skills');
 
 // runs, perks, boss
 const slot = (day, i, items, more) => S(day, items, { slot: i, routineId: 'r-full', runLength: 3, windows: win, ...more });
@@ -134,7 +141,9 @@ const pr = [S(0, b(80, 5)), S(3, b(85, 5))];
 d = E.derive(D(pr, { goals: [{ id: 'g', ex: 'bench-press', kind: 'w', target: 85, created: T0 }] }), T0 + 3 * DAY);
 ok(d.results[pr[1].id].prs.length === 1 && d.results[pr[0].id].prs.length === 0, 'pr'); ok(d.goalsDone.g === pr[1].end, 'goal');
 ok(E.derive(D([...pr].reverse()), T0 + 3 * DAY).player.xp === E.derive(D(pr), T0 + 3 * DAY).player.xp, 'order independent');
-const bwS = S(0, b(80, 1), { bw: 80 }); ok(E.derive(D([bwS]), T0).unlocked.bench1, 'bodyweight bench');
+const bwS = S(0, b(80, 1), { bw: 80 }); { const x = E.derive(D([bwS]), T0), u = x.unlocked; ok(u['bench-bodyweight1'] && u['bench-kg40'] && u['bench-kg60'] && u['bench-kg80'] && !u['bench-kg100'] && !u['bench-bodyweight1.5'] && x.results[bwS.id].skills.length >= 4, 'bodyweight bench, and the weights under it', Object.keys(u));
+  const lb = E.derive(D([S(0, b(135 * E.unitKg('lb'), 1))], { settings: LBS }), T0).unlocked; ok(lb['bench-lb135'] && !lb['bench-lb185'] && !lb['bench-kg40'], '135 lb counts', Object.keys(lb));
+  const p = E.derive(D([S(0, [['pull-up', 'bodyweight', R(null, 8, 6)]])]), T0), next = E.ladders(KG).strength.find((l) => l.id === 'pullup').steps.find((s) => !p.unlocked[s.id]); ok(next.label === '10 reps' && Math.abs(E.skillProgress(next, { ex: p.ex, snap: p }) - 0.8) < 1e-9, 'pull-ups: next goal', next); }
 
 // types of workout
 for (const [id, k] of Object.entries({ 'w-push': 'strength', 'w-fulla': 'strength', 'w-home': 'strength', 'w-cardio': 'cardio', 'w-run': 'cardio', 'w-mob': 'stretch' })) ok(E.kind(workouts.find((w) => w.id === id)) === k && KINDS[k], 'type ' + id, E.kind(workouts.find((w) => w.id === id)));
