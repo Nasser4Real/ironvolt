@@ -334,4 +334,8 @@ const ROWS = [
 const NO_ART = ['cable-external-rotation', 'side-lying-external-rotation', 'banded-external-rotation', 'incline-smith-machine-bench-press', 'decline-smith-machine-bench-press',
   'low-to-high-cable-crossover', 'smith-machine-shoulder-press', 'dumbbell-upright-row', 'cable-upright-row', 'machine-lat-pulldown', 'cable-lat-prayer', 'dumbbell-lat-pullover', 'machine-lat-pullover'];
 const list = (text) => (text ? text.split(',') : []);
-export const EXERCISES = ROWS.map(([id, name, type, equipment, main, helps, category, minor]) => ({ id, name, type, equipment, main: list(main), helps: list(helps), minor: list(minor), category, art: !NO_ART.includes(id) }));
+// Our own pixel-art frames, made from the 3D model in lab/ (img/ex/<id>/1.webp ... N.webp): one repetition,
+// played in a loop. size: the picture in pixels; seconds: the length of the repetition.
+// Look of the frames (lab Look menus): gym tiles, cast shadow, black bumper plates, black VOLTT shorts; zoom 55.
+export const OWN_ART = { 'bench-press': { frames: 16, size: [161, 138], seconds: 2.6 } };
+export const EXERCISES = ROWS.map(([id, name, type, equipment, main, helps, category, minor]) => ({ id, name, type, equipment, main: list(main), helps: list(helps), minor: list(minor), category, art: !NO_ART.includes(id) || !!OWN_ART[id], own: OWN_ART[id] || null }));

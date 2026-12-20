@@ -165,8 +165,13 @@ const getSplit = (id) => data.routines.find((r) => r.id === id);
 const suggestion = (item) => E.suggest(item.ex, { scheme: item.scheme, sets: Array.isArray(item.sets) ? item.planned : item.sets }, state, data.settings);
 
 // ---------- small components ----------
+const ownFrame = (id, k) => `img/ex/${encodeURIComponent(id)}/${k}.webp`;
 const img = (e, frame = 1, cls = 'thumb') => {
   const fallback = exerciseMap(e);
+  if (e.own) { // our own pixel art: twice its size, sharp pixels, on the big picture
+    const [w, h] = e.own.size, size = cls === 'photo' ? ` width="${w * 2}" height="${h * 2}" style="width:${w * 2}px"` : '';
+    return `<span class="${cls}"><img class="px" loading="lazy" alt="" src="${ownFrame(e.id, frame)}"${size}><span class="alt">${fallback}</span></span>`;
+  }
   return !e.art
     ? `<span class="${cls}">${fallback}</span>`
     : `<span class="${cls}"><img crossorigin="anonymous" loading="lazy" alt="" src="${IMAGE_BASE}${encodeURIComponent(e.id)}/frame-${frame}.svg"><span class="alt">${fallback}</span></span>`;
@@ -814,7 +819,13 @@ function render(keep = false) {
   scrollTo(0, y);
   clearInterval(frameTimer);
   const f = $('[data-frames]');
-  if (f?.dataset.frames && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const own = f?.dataset.frames && E.getEx(f.dataset.frames)?.own;
+  if (own && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // Our own frames: one repetition in a loop, at the speed of the real movement.
+    let n = 0; const im = $('img', f);
+    for (let k = 2; k <= own.frames; k++) new Image().src = ownFrame(f.dataset.frames, k);
+    frameTimer = setInterval(() => { n = (n + 1) % own.frames; im.src = ownFrame(f.dataset.frames, n + 1); }, (own.seconds * 1000) / own.frames);
+  } else if (f?.dataset.frames && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     let n = 0; const im = $('img', f), order = [1, 2, 3, 2];
     order.slice(1, 3).forEach((k) => { const p = new Image(); p.crossOrigin = 'anonymous'; p.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${k}.svg`; });
     frameTimer = setInterval(() => { n = (n + 1) % 4; im.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${order[n]}.svg`; }, 650);
@@ -1476,7 +1487,9 @@ async function warmImages(ids) {
   if (!navigator.onLine) return;
   ids ||= [...new Set(data.workouts.flatMap((w) => w.items.map((i) => i.ex)))];
   for (const id of ids) {
-    if (!E.getEx(id)?.art) continue;
+    const e = E.getEx(id);
+    if (e?.own) { for (let k = 1; k <= e.own.frames; k++) { try { await fetch(ownFrame(id, k)); } catch { return; } } continue; }
+    if (!e?.art) continue;
     for (const f of [1, 2, 3]) { try { await fetch(`${IMAGE_BASE}${id}/frame-${f}.svg`); } catch { return; } }
   }
 }
