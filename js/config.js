@@ -216,6 +216,7 @@ export const TUNING = {
     moreReps: 20,          // when the next weight is too big a jump: one more rep each time, up to this
     repsInReserve: 2,      // safety margin when estimating a first weight from another scheme
     e1rmMaxReps: 20,       // sets above this count as this many reps in the one-rep-max estimate
+    familyMargin: [1, 0.9, 0.85], // first weight taken from another exercise (families.js): 0, 1, 2+ rough steps
   },
   // First weight of an exercise, as a share of body weight, for a man of level Pro. Careful on purpose: the app adds weight quickly.
   // lifts: one exercise (dumbbells: weight of one hand). categories: all the others.

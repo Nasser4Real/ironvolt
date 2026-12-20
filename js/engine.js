@@ -1,5 +1,6 @@
 // Game engine: pure calculations, no screen code. Everything is derived from the raw log.
 import { EXERCISES } from './exercises.js';
+import { FAMILIES, LINKS } from './families.js';
 import { MUSCLES, TRAITS, TUNING, PARTS, BROAD, NEEDS_BARS } from './config.js';
 
 export const DAY = 864e5;
@@ -104,6 +105,14 @@ export function createEngine(overrides = {}, custom = []) {
     });
   }
   const getEx = (id) => exercises.get(id);
+
+  // ---------- families (families.js) ----------
+  // in: exercise -> its families with its ratio. '~1' is a rough ratio.
+  const ratioOf = (r) => (r == null ? null : +String(r).replace('~', '')), rough = (r) => (typeof r === 'string' ? 1 : 0);
+  const famIn = new Map();
+  for (const f of FAMILIES) for (const [id, r] of f.of) if (exercises.has(id)) famIn.set(id, [...(famIn.get(id) || []), { f, r }]);
+  // Exercises that can replace this one.
+  const family = (id) => [...new Set((famIn.get(id) || []).flatMap(({ f }) => f.of.map(([x]) => x)))].filter((x) => x !== id && exercises.has(x));
 
   // ---------- levels ----------
   const xpFor = (curve, level) => curve.base * Math.pow(level - 1, curve.power);
@@ -297,12 +306,14 @@ export function createEngine(overrides = {}, custom = []) {
       }
       clock = t;
     }
+    // Quests of weeks planned before the short texts: same words, without the label in front.
+    const shortQuest = (x) => String(x).replace(/^(Your plan|Progress|First steps|A bit more): (\d)?/, (_, k, d) => (d ? `Do ${d}` : '')).replace(/^./, (c) => c.toUpperCase());
     function weekOf(t) {
       const key = weekKey(t), kept = data.calendar?.[key];
       return (weeks[key] ||= {
         key, start: weekStart(t), score: 0, sessions: 0, sets: 0, prs: 0, improved: 0, cardioMin: 0, plannedSets: 0,
         stretchSets: 0, balanceSets: 0, newExercises: 0, muscleSets: zero(MUSCLES), partSets: zero(PARTS), mainDone: false, planned: 0,
-        quests: (kept?.quests || []).map((q) => ({ ...q, done: false })), boss: kept?.boss || null, fight: null,
+        quests: (kept?.quests || []).map((q) => ({ ...q, text: shortQuest(q.text), done: false })), boss: kept?.boss || null, fight: null,
       });
     }
     const stat = (w, name) => (name.startsWith('muscle:') ? w.muscleSets[name.slice(7)] : name.startsWith('part:') ? w.partSets[name.slice(5)] : w[name]) || 0;
@@ -576,6 +587,56 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
   // A careful guess for the very first time, from body weight and experience.
+  // One-rep max of the whole load (body weight + extra weight - help) of the last sessions of an exercise.
+  function loadMax(id, state, bw) {
+    const e = getEx(id), hist = state.ex[id]?.history || [];
+    if (!hist.length) return 0;
+    if (e.type === 'weight') return reference(e, hist, [], bw);
+    if (!bw || (e.type !== 'body' && e.type !== 'assist')) return 0;
+    let max = 0;
+    for (const h of hist.slice(-T.growth.reps.sessions)) for (const s of h.sets || []) {
+      const load = bw - (e.type === 'assist' ? s.w || 0 : 0);
+      if (load > 0 && s.r > 0) max = Math.max(max, load * (s.r === 1 ? 1 : 1 + Math.min(s.r, T.progression.e1rmMaxReps) / 30));
+    }
+    return max;
+  }
+  // One-rep max of an exercise never done, from the others: same family first, then a linked family (families.js).
+  // The most recent one wins. The exercise's own history always comes before this (plan). Each rough step takes a little off (familyMargin).
+  function borrowed(id, state, settings) {
+    const bw = settings.bodyweight, ways = [];
+    const add = (target, f, factor, steps, linked) => { // target ratio in its family, the family of the source
+      for (const [x, r] of f.of) if (x !== id && ratioOf(r) && exercises.has(x)) ways.push({ x, factor: (factor * target) / ratioOf(r), steps: steps + rough(r) + (getEx(x).type === 'weight' ? 0 : 1), linked }); // body weight moves: rough too
+    };
+    const mine = (famIn.get(id) || []).filter(({ r }) => ratioOf(r));
+    for (const { f, r } of mine) add(ratioOf(r), f, 1, rough(r), 0);
+    for (const [a, b, k] of LINKS) {
+      const A = FAMILIES.find((f) => f.id === a), B = FAMILIES.find((f) => f.id === b);
+      if (!B && b === id) add(1, A, k, 1, 1);
+      for (const { f, r } of mine) {
+        if (f === B) add(ratioOf(r), A, k, 1 + rough(r), 1);
+        if (f === A && B) add(ratioOf(r), B, 1 / k, 1 + rough(r), 1);
+      }
+    }
+    let best = null;
+    for (const w of ways) {
+      const max = loadMax(w.x, state, bw), t = state.ex[w.x]?.history?.at(-1)?.t || 0;
+      if (max > 0 && (!best || w.linked < best.linked || (w.linked === best.linked && (t > best.t || (t === best.t && w.steps < best.steps))))) best = { ...w, max, t };
+    }
+    if (!best) return null;
+    const m = T.progression.familyMargin;
+    return { from: best.x, max: best.max * best.factor * m[Math.min(best.steps, m.length - 1)] };
+  }
+  // First weight of an exercise from another one of the family. false: nothing to go by.
+  function fromFamily(out, state, settings, down) {
+    const { e, scheme } = out;
+    if (e.type !== 'weight') return false;
+    const est = borrowed(e.id, state, settings);
+    if (!est) return false;
+    const w = down(est.max / (1 + (scheme.min + (scheme.max - scheme.min) / 2 + T.progression.repsInReserve) / 30) - bodyLoad(e, settings.bodyweight));
+    if (!(w > 0)) return false;
+    Object.assign(out, { weight: w, why: `Estimated from your ${getEx(est.from).name}. Change it if it feels too light or too heavy.`, kind: 'estimate' });
+    return true;
+  }
   function firstWeight(out, me, settings) {
     const { e, scheme } = out, s = T.start, level = s.level[me?.experience];
     if (!level || !settings.bodyweight || e.type !== 'weight' || e.equipment === 'Bodyweight') return;
@@ -599,7 +660,7 @@ export function createEngine(overrides = {}, custom = []) {
     const loaded = ['weight', 'carry', 'assist'].includes(e.type);
     if (!loaded) out.why = 'First time: find your starting point.';
     const history = state.ex[exId]?.history || [];
-    if (!history.length) { firstWeight(out, state.me, settings); return out; }
+    if (!history.length) { if (!fromFamily(out, state, settings, down)) firstWeight(out, state.me, settings); return out; }
 
     const lastAny = history[history.length - 1];
     const same = history.filter((h) => h.scheme === scheme.id);
@@ -855,21 +916,21 @@ export function createEngine(overrides = {}, custom = []) {
     const left = plan_.filter((p) => !p.session && p.due >= dayKey(now)), items = typical(data).flat().flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)), toDo = left.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)).reduce((a, i) => a + setsOf(i), 0);
     const total = toDo + state.week.plannedSets, past = [1, 2, 3].map((i) => state.weeks[weekKey(shiftWeek(now, -i))]).filter((w) => w?.sessions), mean = (f) => (past.length ? past.reduce((a, w) => a + f(w), 0) / past.length : 0);
     const out = [], target = Math.max(1, Math.round(total * Q.plan.share));
-    if (total) out.push({ id: 'plan', text: `Your plan: finish ${target} of your ${total} planned sets`, stat: 'plannedSets', target, xp: Q.plan.xp });
+    if (total) out.push({ id: 'plan', text: `Finish ${target} of your ${total} planned sets`, stat: 'plannedSets', target, xp: Q.plan.xp });
     const knownEx = new Set(items.map((i) => i.ex).filter((id) => state.ex[id])).size;
-    if (knownEx) { const n = clamp(Math.round(mean((w) => w.improved)) || Q.progress.first, 1, Math.min(Q.progress.most, knownEx)); out.push({ id: 'progress', text: `Progress: beat your last result on ${s(n, 'exercise')}`, stat: 'improved', target: n, xp: Q.progress.xp }); }
-    else if (items.length) { const n = Math.min(Q.progress.most, new Set(items.map((i) => i.ex)).size); out.push({ id: 'progress', text: `First steps: record ${s(n, 'exercise')}`, stat: 'newExercises', target: n, xp: Q.progress.xp }); }
+    if (knownEx) { const n = clamp(Math.round(mean((w) => w.improved)) || Q.progress.first, 1, Math.min(Q.progress.most, knownEx)); out.push({ id: 'progress', text: `Beat your last result on ${s(n, 'exercise')}`, stat: 'improved', target: n, xp: Q.progress.xp }); }
+    else if (items.length) { const n = Math.min(Q.progress.most, new Set(items.map((i) => i.ex)).size); out.push({ id: 'progress', text: `Record ${s(n, 'exercise')}`, stat: 'newExercises', target: n, xp: Q.progress.xp }); }
     // A bit more: the muscles with the fewest planned sets, among those the equipment can train.
     const planned_ = zero(PARTS);
     for (const i of items) if (!T.categories[getEx(i.ex).category].cardio && getEx(i.ex).category !== 'mobility') for (const [p, share] of Object.entries(getEx(i.ex).parts)) planned_[p] += setsOf(i) * share;
     const skip = new Set(['mobility', 'conditioning', 'cardio', 'balance']), can = (p) => [...exercises.values()].filter((e) => !e.custom && e.main.includes(p) && !skip.has(e.category) && canDo(e, gear));
     const weak = Object.keys(PARTS).filter((p) => can(p).length).sort((a, b) => planned_[a] - planned_[b]).slice(0, 4), part = any(weak);
-    if (part) { const e = any(can(part).slice(0, 3)), n = Math.round(planned_[part]) + Q.muscle.more; out.push({ id: 'muscle', text: `A bit more: ${s(n, 'set')} for your ${PARTS[part].name.toLowerCase()}, like ${e.name}`, stat: 'part:' + part, target: n, xp: Q.muscle.xp, ex: e.id }); }
+    if (part) { const e = any(can(part).slice(0, 3)), n = Math.round(planned_[part]) + Q.muscle.more; out.push({ id: 'muscle', text: `Do ${s(n, 'set')} for your ${PARTS[part].name.toLowerCase()}, like ${e.name}`, stat: 'part:' + part, target: n, xp: Q.muscle.xp, ex: e.id }); }
     const minutes = items.filter((i) => getEx(i.ex).type === 'cardio').reduce((a, i) => a + setsOf(i) * schemeOf(i, getEx(i.ex)).min, 0), min_ = Math.max(Q.cardio.least, Math.round((Math.max(minutes, mean((w) => w.cardioMin)) + (minutes || mean((w) => w.cardioMin) ? Q.cardio.more : 0)) / 5) * 5);
-    out.push({ id: 'cardio', text: `A bit more: ${min_} minutes of cardio${minutes ? '' : ', walking counts'}`, stat: 'cardioMin', target: min_, xp: Q.cardio.xp });
+    out.push({ id: 'cardio', text: `Do ${min_} minutes of cardio${minutes ? '' : ', walking counts'}`, stat: 'cardioMin', target: min_, xp: Q.cardio.xp });
     const worked_ = Object.keys(PARTS).sort((a, b) => planned_[b] - planned_[a]).slice(0, 5), stretches = [...exercises.values()].filter((e) => e.category === 'mobility' && !e.custom && canDo(e, gear)), fit = stretches.filter((e) => e.main.some((p) => worked_.includes(p))), like = any(fit.length ? fit : stretches);
     const have = items.filter((i) => getEx(i.ex).category === 'mobility').reduce((a, i) => a + setsOf(i), 0), n = have ? have + Q.stretch.more : Q.stretch.least;
-    out.push({ id: 'stretch', text: `A bit more: ${s(n, 'stretching set')}, like ${like.name}`, stat: 'stretchSets', target: n, xp: Q.stretch.xp, ex: like.id });
+    out.push({ id: 'stretch', text: `Do ${s(n, 'stretching set')}, like ${like.name}`, stat: 'stretchSets', target: n, xp: Q.stretch.xp, ex: like.id });
     return out;
   }
 
@@ -927,6 +988,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

@@ -316,10 +316,22 @@ const ROWS = [
   ["seated-forward-fold-stretch", "Seated Forward Fold", "hold", "Bodyweight", "hamstrings", "lowerback,calves", "mobility"],
   ["cross-body-shoulder-stretch", "Cross-Body Shoulder Stretch", "hold", "Bodyweight", "reardelt", "rotatorcuff,lowertraps", "mobility"],
   ["wall-calf-stretch", "Wall Calf Stretch", "hold", "Bodyweight", "calves", "", "mobility"],
-  ["butterfly-stretch", "Butterfly Stretch", "hold", "Bodyweight", "adductors", "", "mobility"]
+  ["butterfly-stretch", "Butterfly Stretch", "hold", "Bodyweight", "adductors", "", "mobility"],
+  // Added for the exercise families (families.js).
+  ["incline-smith-machine-bench-press", "Incline Smith Machine Bench Press", "weight", "Machine", "chest", "frontdelt,triceps", "power_upper"],
+  ["decline-smith-machine-bench-press", "Decline Smith Machine Bench Press", "weight", "Machine", "chest", "triceps,frontdelt", "power_upper"],
+  ["low-to-high-cable-crossover", "Low-to-High Cable Crossover", "weight", "Cable", "chest", "frontdelt", "isolation"],
+  ["smith-machine-shoulder-press", "Smith Machine Shoulder Press", "weight", "Machine", "frontdelt", "sidedelt,triceps", "accessory"],
+  ["dumbbell-upright-row", "Dumbbell Upright Row", "weight", "Dumbbell", "sidedelt,uppertraps", "biceps,brachioradialis", "accessory", "forearms"],
+  ["cable-upright-row", "Cable Upright Row", "weight", "Cable", "sidedelt,uppertraps", "biceps,brachioradialis", "accessory", "forearms"],
+  ["machine-lat-pulldown", "Machine Lat Pulldown", "weight", "Machine", "lats", "teresmajor,biceps,brachioradialis,lowertraps", "accessory", "forearms"],
+  ["cable-lat-prayer", "Cable Lat Prayer", "weight", "Cable", "lats", "teresmajor", "isolation", "forearms"],
+  ["dumbbell-lat-pullover", "Dumbbell Lat Pullover", "weight", "Dumbbell", "lats", "teresmajor,chest", "isolation"],
+  ["machine-lat-pullover", "Machine Lat Pullover", "weight", "Machine", "lats", "teresmajor", "isolation"]
 ];
 
 // Added for this app: they have no illustration, the body map is shown instead.
-const NO_ART = ['cable-external-rotation', 'side-lying-external-rotation', 'banded-external-rotation'];
+const NO_ART = ['cable-external-rotation', 'side-lying-external-rotation', 'banded-external-rotation', 'incline-smith-machine-bench-press', 'decline-smith-machine-bench-press',
+  'low-to-high-cable-crossover', 'smith-machine-shoulder-press', 'dumbbell-upright-row', 'cable-upright-row', 'machine-lat-pulldown', 'cable-lat-prayer', 'dumbbell-lat-pullover', 'machine-lat-pullover'];
 const list = (text) => (text ? text.split(',') : []);
 export const EXERCISES = ROWS.map(([id, name, type, equipment, main, helps, category, minor]) => ({ id, name, type, equipment, main: list(main), helps: list(helps), minor: list(minor), category, art: !NO_ART.includes(id) }));

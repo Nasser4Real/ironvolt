@@ -6,6 +6,7 @@ import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, 
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from '../js/week.js';
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
+import { FAMILIES, LINKS } from '../js/families.js';
 import { BODY } from '../js/body.js';
 
 const out = globalThis.print || console.log;
@@ -184,6 +185,18 @@ ok(E.kind({ items: [{ ex: 'plank' }, { ex: 'dead-bug' }] }) === 'core' && E.kind
   ok(moreDays(bits(21), 6).map(Number).join('') === '1111110' && n_(moreDays(bits(0), 9)) === 7, 'Sunday opens last');
   const none = freshData(E); none.plan = []; arrange(none, E); ok(n_(freeDays(none)) === 3 && !clashes(none).length, 'no split');
   const intro = applyPlan(freshData(E), ['strength'], [0, 1, 2, 3, 4, 5], E); ok(freeDays(intro).map(Number).join('') === '1111110', 'the first launch remembers the days');
+}
+
+// deleting a workout takes back everything it gave
+{
+  const d = freshData(E); d.settings.bodyweight = 80; fakeHistory(E, d, 40, T0); const st = E.derive(d, T0), win = d.sessions.find((s) => st.results[s.id].boss?.win), pr = d.sessions.findLast((s) => st.results[s.id].prs.length);
+  for (const s of [win, pr, d.sessions.at(-1)].filter(Boolean)) {
+    const r = st.results[s.id], rest = { ...d, sessions: d.sessions.filter((x) => x !== s) }, after = E.derive(rest, T0), redo = E.derive({ ...rest, sessions: [...rest.sessions, s] }, T0);
+    ok(after.player.xp < st.player.xp && !after.results[s.id] && Math.abs(redo.player.xp - st.player.xp) < 1e-6, 'deleted: less XP, and adding it back gives the same', [st.player.xp, after.player.xp]);
+    if (r.boss?.win) ok(Object.values(after.weeks).filter((w) => w.fight?.win).length < Object.values(st.weeks).filter((w) => w.fight?.win).length, 'the boss win goes with it');
+    for (const p of r.prs) ok((after.ex[p.ex]?.history || []).every((h) => h.t !== s.end), 'its record goes with it ' + p.ex);
+  }
+  ok(win && pr, 'the fake history has a boss win and a record');
 }
 
 // schedule: T0 is a Monday. Push Pull Legs is Mon Wed Fri, Running is Tue Sat.
@@ -368,7 +381,7 @@ ok(TIERS.every(([n], i) => tierOf(n) === TIERS[i] && (!i || tierOf(n - 1) === TI
   ok(!day('barbell-row', 'bars').rotatorcuff && day('cable-external-rotation', 'bars').rotatorcuff.planned === 4, 'bars: the rotator cuff only when it is the target');
   const l = day('squat', 'bars'); ok(!l.legs && l.quads.planned === 4 && l.glutes.planned === 4 && l.adductors.planned === 2 && !l.hamstrings && !l.core && !l.calves, 'bars: legs in their own muscles', l);
   const pulls_ = all.filter((e) => !/cardio|mobility/.test(e.category) && /(^|-)(row|pulldown|pull-up|chin-up)$/.test(e.id)), flex = pulls_.filter((e) => e.parts.biceps);
-  ok(flex.length === 30 || flex.length === 31, 'pulling exercises', flex.length); ok(flex.every((e) => e.parts.brachioradialis >= 0.5), 'every pull bends the elbow with the brachioradialis too', flex.filter((e) => !(e.parts.brachioradialis >= 0.5)).map((e) => e.id));
+  ok(flex.length === 33 || flex.length === 34, 'pulling exercises', flex.length); ok(flex.every((e) => e.parts.brachioradialis >= 0.5), 'every pull bends the elbow with the brachioradialis too', flex.filter((e) => !(e.parts.brachioradialis >= 0.5)).map((e) => e.id));
   ok(pulls_.every((e) => !e.parts.rotatorcuff || e.parts.rotatorcuff === 0.25) && E.getEx('face-pull').parts.rotatorcuff === 0.5, 'the rotator cuff only steadies a row');
   const old = createEngine({}, [{ id: 'mine', name: 'Mine', type: 'weight', equipment: 'Other', main: ['chest'], helps: [], category: 'accessory', custom: true }]); ok(old.getEx('mine').parts.chest === 1 && old.getEx('mine').minor.length === 0, 'own exercises from before');
 }
@@ -516,6 +529,47 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   sim.push({ id: `x${w}-${i}`, start: T0, end: T0 + (w * 7 + i * 2) * DAY, slot: i, routineId: 'r-ppl', runLength: 4, windows: win, bw: 80,
     items: W.items.map((it) => { const e = E.getEx(it.ex), s = E.T.schemes[it.scheme]; return { ...it, planned: s.sets, sets: Array.from({ length: s.sets }, () => e.type === 'cardio' ? { s: 1500, km: 4 } : e.type === 'hold' ? { s: 40 } : { w: e.type === 'weight' ? 40 + w : undefined, r: s.min + (w % 3) }) }; }) });
 });
+// exercise families: data
+{
+  const inFam = new Set(FAMILIES.flatMap((f) => f.of.map(([x]) => x))), ids = new Set(FAMILIES.map((f) => f.id));
+  for (const f of FAMILIES) for (const [x, r] of f.of) ok(E.getEx(x) && (r == null || +String(r).replace('~', '') > 0), 'family member ' + f.id + ' ' + x);
+  ok(FAMILIES.every((f) => f.of[0][1] === 1 || f.of[0][1] === null), 'a family starts with its reference');
+  ok(ids.size === FAMILIES.length, 'family ids are unique');
+  for (const [a, b, k] of LINKS) ok(ids.has(a) && (ids.has(b) || E.getEx(b)) && k > 0, 'link ' + a + ' ' + b);
+  const alone = ['push-press', 'crab-walk', 'hip-airplane'];
+  for (const e of EXERCISES) if (e.category !== 'mobility' && !alone.includes(e.id)) ok(inFam.has(e.id), 'in a family ' + e.id);
+  ok(E.family('bench-press').includes('machine-chest-press') && !E.family('bench-press').includes('incline-bench-press'), 'incline is not flat');
+  ok(E.family('close-grip-bench-press').includes('dip') && E.family('close-grip-bench-press').includes('bench-dip'), 'close grip in two families');
+  ok(E.family('push-press').length === 0, 'no family');
+}
+// exercise families: first weight from another exercise
+{
+  const BW = { unit: 'kg', bodyweight: 60 }, at = 9;
+  const g = (sessions, ex, scheme, st = BW) => sug(sessions, ex, scheme, at, st);
+  const bench = [S(1, [['bench-press', 'heavy', R(100, 1)]])];
+  let x = g(bench, 'incline-bench-press', 'heavy');
+  ok(x.weight === 57.5 && x.kind === 'estimate' && /Bench Press/.test(x.why), 'bench 100 -> incline 57.5 for 4-6 reps', x); // 100 x 0.8 x 0.9 / (1 + 7/30)
+  ok(g(bench, 'incline-dumbbell-press', 'highrep').weight === 18, 'incline dumbbells per hand'); // 80 x 0.4 x 0.9 / (1 + 14.5/30)
+  ok(g(bench, 'dumbbell-bench-press', 'heavy').weight === 32, 'same family, sure ratio: no margin'); // 100 x 0.4 / (1 + 7/30)
+  ok(g(bench, 'close-grip-bench-press', 'heavy').weight === 65, 'link to one exercise');
+  ok(g([S(1, [['incline-bench-press', 'heavy', R(80, 1)]])], 'bench-press', 'heavy').weight === 72.5, 'links work both ways');
+  const pu = [S(1, [['pull-up', 'bodyweight', R(null, 10)]])];
+  ok(g(pu, 'lat-pulldown', 'highrep').weight === 47.5, '10 pull-ups at 60 kg -> lat pulldown 47.5 for 10-15 reps', g(pu, 'lat-pulldown', 'highrep'));
+  ok(g(pu, 'lat-pulldown', 'heavy').weight === 57.5, '... and 57.5 for 4-6 reps');
+  ok(g(pu, 'lat-pulldown', 'highrep', KG).weight == null, 'pull-ups need the body weight');
+  ok(g([S(1, [['assisted-pull-up', 'highrep', R(20, 10)]])], 'lat-pulldown', 'highrep').weight === 30, 'help is taken off'); // 40 x 4/3 x 0.9 / (1 + 14.5/30)
+  // the exercise's own weight always comes first
+  const both = [...bench, S(2, [['incline-bench-press', 'heavy', R(50, 5, 5, 5, 5)]])];
+  ok(g(both, 'incline-bench-press', 'heavy').kind !== 'estimate' && g(both, 'incline-bench-press', 'heavy').weight >= 50, 'own history first');
+  // same family before a linked family, even older
+  const fam = [S(1, [['incline-dumbbell-press', 'heavy', R(30, 1)]]), S(2, [['bench-press', 'heavy', R(100, 1)]])];
+  ok(/Incline Dumbbell Press/.test(g(fam, 'incline-bench-press', 'heavy').why), 'same family before a link');
+  // the most recent one in the family
+  const two = [S(1, [['smith-machine-bench-press', 'heavy', R(90, 1)]]), S(2, [['dumbbell-bench-press', 'heavy', R(30, 1)]])];
+  ok(/Dumbbell Bench Press/.test(g(two, 'bench-press', 'heavy').why), 'most recent first');
+  ok(g(bench, 'leg-curl', 'highrep').kind !== 'estimate', 'nothing to go by: no estimate');
+  ok(g(bench, 'weighted-pull-up', 'heavy').kind !== 'estimate' || g(bench, 'weighted-pull-up', 'heavy').weight > 0, 'never a negative extra weight');
+}
 const t = Date.now(); const at = (w) => E.derive(D(sim.slice(0, w * 4)), T0 + w * 7 * DAY);
 for (const w of [1, 2, 4, 12, 26, 52]) { const x = at(w); out(`week ${w}: player ${x.player.level} ${x.player.rank} |`, Object.entries(x.parts).map(([k, m]) => k + ' ' + m.level).join(', '), '|', Object.entries(x.traits).map(([k, m]) => k + ' ' + m.level).join(', '), '| bench', x.ex['bench-press'] && E.level(x.ex['bench-press'].xp, E.getEx('bench-press').curve).level); }
 out('5 replays took', Date.now() - t, 'ms');
