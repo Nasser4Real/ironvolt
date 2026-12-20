@@ -4,7 +4,7 @@ import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf } from './e
 import { freshData, load, save, protectStorage, readBackup, exportBackup, migrate, applyPlan } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
-import { bossIntro } from './bossfight.js';
+import { bossIntro, FIGHTERS } from './bossfight.js';
 import { playScenes, unlockAudio, beep } from './cutscene.js';
 import { poster, dive, buildWeek } from './intro.js';
 
@@ -63,6 +63,7 @@ const liveLine = (it) => {
   return bits.length ? `<div class="livexp">${bits.join('')}</div>` : '';
 };
 function fmtTarget(g) {
+  if (g.program) return `${esc(g.scheme.name)}: ${g.weights.every((w) => w === g.weights[0]) ? `${g.sets} × ${g.fill[0]} at <b>${fmtW(g.weight)}</b>` : g.weights.map((w, i) => `${g.fill[i]}${g.open && i === g.sets - 1 ? '+' : ''} × <b>${showW(w)}</b>`).join(', ') + ' ' + U()}`;
   const load = g.weight != null ? ` at <b>${fmtW(g.weight)}</b>${g.e.type === 'assist' ? ' help' : ''}` : '';
   return `${g.sets > 1 || g.unit === 'reps' ? g.sets + ' × ' : ''}${g.min}–${g.max} ${UNIT[g.unit]}${load}`;
 }
@@ -85,7 +86,7 @@ function persist() {
 function rebuild() {
   try { E = createEngine(data?.tuning, data?.custom); } catch { E = createEngine({}, data?.custom); }
 }
-const recalc = () => { state = E.derive(data); setFigure(data.profile.sex); setTheme(data.settings.theme); };
+const recalc = () => { state = E.derive(data); if (data.onboarded && E.prepareWeek(data, state)) { persist(); state = E.derive(data); } setFigure(data.profile.sex); setTheme(data.settings.theme); };
 const changed = () => { persist(); recalc(); };
 const getWorkout = (id) => data.workouts.find((w) => w.id === id);
 const getSplit = (id) => data.routines.find((r) => r.id === id);
@@ -157,8 +158,25 @@ function todayBars(t) {
 }
 
 // ---------- run (rogue-like) ----------
-const perkChips = (ids) => ids.map((id) => E.T.perks.find((p) => p.id === id)).filter(Boolean).map((p) => `<span class="chip perk">${icon(p.icon, 15)}${esc(p.name)}: ${esc(p.text)}</span>`).join('');
-const bossNext = (length) => { const r = state.run; const l = r?.length || length; return l > 1 && (r?.sessions.length || 0) === l - 1; };
+const KIND = { safe: 'Safe', work: 'Work', hard: 'Hard' };
+const cardOf = (c) => { const p = c && E.T.perks.find((x) => x.id === c.id), e = p && c.ex && E.getEx(c.ex); return p && { ...p, name: e ? p.names?.[PARTS[e.main[0]]?.bar] || p.name : p.name, text: p.text.replace('{exercise}', e?.name || 'one exercise') }; };
+const cardChip = (c) => { const p = cardOf(c); return p ? `<span class="chip perk ${p.kind}">${icon(p.icon, 15)}${esc(p.name)}: ${esc(p.text)}${p.xp ? ` <b>+${p.xp}</b>` : ''}</span>` : ''; };
+// The goal of a boss in a few words. plain: for the pixel letters of the entrance.
+function bossGoalText(g, plain) {
+  const e = E.getEx(g.ex), x = plain ? 'x' : '×', w = g.w ? `${fmtW(g.w)}${e.type === 'assist' ? ' help' : ''} ` : '';
+  const what = g.total ? `${w}${w ? 'for ' : ''}${g.total} reps in ${g.sets} sets` : g.s ? `${w}${e.type === 'cardio' ? `${num(g.s / 60, 0)} min` : fmtSec(g.s)}` : w ? `${w}${x} ${g.r}` : `${g.r} reps`;
+  return plain ? `${e.name} ${what}`.toUpperCase().replace(/[^A-Z0-9 .:!?'-]/g, ' ').replace(/ +/g, ' ') : `<b>${esc(e.name)}</b>, ${what}`;
+}
+const BOSS_WHY = { test: 'Your one-rep max went up. Time to prove it.', reps: 'A little more than last time.', volume: 'No record for weeks. More work breaks the wall.', endurance: 'Longer than last time.', comeback: 'An easy one, to get back on track.', harder: 'You are ready for a harder version.', revanche: 'You have not done this one for weeks. Take it back.' };
+const tries = (g) => (g.total || E.getEx(g.ex).type === 'cardio' ? 'One try.' : `${E.T.boss.tries} tries.`);
+const bossOn = (p) => (p ? E.bossFor(data, state, p.workout.id, p.due) : null);
+// The boss of the week, for Home and Quests.
+function weekBoss() {
+  const b = state.week.boss, f = state.week.fight;
+  if (f) return { ...f, when: f.win ? 'Defeated' : 'It won this time' };
+  const g = b && E.bossGoal(b, data, state), key = dayKey(Date.now()), n = b && Math.round((new Date(`${b.due}T12:00`) - new Date(`${key}T12:00`)) / 864e5);
+  return g && { ...g, when: n >= 0 ? inDays(n) : 'next time you do it' };
+}
 
 // ---------- splits and their week circles ----------
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -245,6 +263,7 @@ function introGo(step) {
   intro.step = step; intro.fresh = true; render(); intro.fresh = false; scrollTo(0, 0); // only a new screen fades in
 }
 
+const bossLine = (g) => (g ? `<div class="bossline ${g.win ? 'won' : ''}">${icon('skull', 26)}<span class="grow"><b>${esc(g.name)}</b><small>${bossGoalText(g)}</small></span><small class="when">${g.when}</small></div>` : '<small class="dim">No boss this week: it needs a past result to beat.</small>');
 V.home = () => {
   const next = E.nextUp(data), total = E.weekLength(data), a = data.active, td = today(), p = state.player, w = state.week;
   const warn = levelList(state).filter((m) => m.daysLeft != null && m.daysLeft < 1.5 && m.xp > 0 && !state.paused).sort((x, y) => x.daysLeft - y.daysLeft);
@@ -262,14 +281,15 @@ V.home = () => {
         ${icon('bolt', 74)}<b>${a ? 'RESUME' : 'START'}</b></button>
       <h2>${a ? esc(a.name) : next ? esc(next.workout.name) : 'No workout yet'}</h2>
       <p class="dim">${a ? 'Workout in progress' : !next ? 'Tap START to choose your splits' : `${next.inDays ? (E.planned(data, Date.now()).length ? 'Done for today. Next: ' : 'Rest day. Next: ') : ''}${esc(next.split.name)}, ${inDays(next.inDays)}`}</p>
-      ${!a && next && bossNext(total) ? `<span class="chip bossy">${icon('skull', 16)}Boss: ${esc(E.bossName(state.run.n))}</span>` : ''}
+      ${!a && bossOn(next) ? `<span class="chip bossy">${icon('skull', 16)}Boss: ${esc(bossOn(next).name)}</span>` : ''}
     </section>
     ${splitBoard()}
     ${Object.keys(td.t).length ? `<section class="card"><div class="between"><h3>${td.finished ? 'Trained today' : td.rest ? 'Next workout' : 'Missing today'}</h3><span class="accent">${Math.round(td.share * 100)}%</span></div>
       <div class="split">${todayMap(td.items)}${todayBars(td.t)}</div></section>` : ''}
     ${warn.length ? `<div class="note warn">${icon('flame', 18)}<span><b>${warn[0].name}</b>${warn.length > 1 ? ` and ${plural(warn.length - 1, 'other')}` : ''}: ${warn[0].daysLeft > 0 ? 'XP starts dropping soon.' : 'XP is dropping. Train to stop it.'}</span></div>` : ''}
     ${total ? `<section class="card"><div class="between"><h3>Run ${state.run?.n || state.runs.length + 1}</h3><span class="dim small">${state.run ? `${plural(Math.max(0, Math.ceil(E.T.run.maxDays - activeDays(state.run.start, Date.now(), data.pauses))), 'day')} left` : 'Starts with your next workout'}</span></div>
-      <div class="between">${bar((state.run?.sessions.length || 0) / (state.run?.length || total), '#ff5555', 'grow')}<span class="bad">${icon('skull', 20)}</span></div><small class="dim">${state.run?.sessions.length || 0} of ${state.run?.length || total} workouts. The last one is the boss.</small><div class="chips">${state.run ? perkChips(state.run.perks) : ''}</div></section>` : ''}
+      ${bar((state.run?.sessions.length || 0) / (state.run?.length || total), '#ff5555')}<small class="dim">${state.run?.sessions.length || 0} of ${state.run?.length || total} workouts</small>
+      ${bossLine(weekBoss())}<div class="chips">${cardChip(state.run?.card)}</div></section>` : ''}
     <section class="stats"><div><b>${w.sessions}${total ? `/${total}` : ''}</b><span>this week</span></div><div><b>${state.streak}</b><span>week streak</span></div><div><b>${w.score}</b><span>score</span></div></section>
     ${lastPr ? `<div class="note">${icon('trophy', 18)}<span>Latest record: <b>${esc(E.getEx(lastPr.ex).name)}</b>, ${date(lastPr.t)}</span></div>` : ''}
     ${backup ? `<div class="note">${icon('shield', 18)}<span>Keep your progress safe.</span>${btn('backup', 'Back up', 'text')}</div>` : ''}
@@ -282,26 +302,32 @@ V.overview = ({ workoutId, split, due, edit }) => {
   if (!w) return head('Workout') + '<main><p class="dim">This workout no longer exists.</p></main>';
   if (edit) return editWorkout(w);
   const items = w.items.filter((i) => E.getEx(i.ex));
-  const boss = due && bossNext(E.weekLength(data));
+  const boss = E.bossFor(data, state, w.id, due);
   const extra = state.week.quests.filter((q) => !q.done);
   const add = (cls) => btn('go', `${icon('plus', 20)} Add exercises`, cls, `data-to="picker" data-mode="add" data-id="${w.id}"`);
   return `${head(esc(w.name), btn('edit', 'Edit', 'text', 'data-on="1"'))}<main class="pad-cta">
     ${items.length ? `<section class="card"><h3>To light up today</h3><div class="split">${todayMap(planItems(w))}${todayBars(E.tally(planItems(w)))}</div></section>` : ''}
-    ${boss ? `<section class="card bosscard">${icon('skull', 34)}<div><h3>${esc(E.bossName(state.run.n))}</h3><p>Finish every planned set and beat your last result on one exercise. Good form first.</p></div></section>` : ''}
+    ${boss ? `<section class="card bosscard">${icon('skull', 34)}<div><h3>${esc(boss.name)}</h3><p>${bossGoalText(boss)}</p><p class="dim small">${BOSS_WHY[boss.type]} ${tries(boss)} Warm up first, keep good form, and have someone or safety bars with heavy weights.</p></div></section>` : ''}
+    ${state.run?.card && due ? `<div class="chips">${cardChip(state.run.card)}</div>` : ''}
     ${items.length ? `<section class="list">${items.map((i) => { const g = suggestion(i);
-      return `<button class="ex" data-a="go" data-to="exercise" data-id="${i.ex}">${img(g.e)}<span class="grow"><span class="between"><b>${esc(g.e.name)}</b>${lvl(exLevel(i.ex))}</span><span class="target">${fmtTarget(g)}${arrow(g)}</span><small class="dim">${g.why}</small></span></button>`; }).join('')}</section>${add('line')}`
+      return `<button class="ex" data-a="go" data-to="exercise" data-id="${i.ex}">${img(g.e)}<span class="grow"><span class="between"><b>${esc(g.e.name)}</b>${lvl(exLevel(i.ex))}</span><span class="target">${fmtTarget(g)}${arrow(g)}</span><small class="dim">${g.why}</small></span></button>${harderOffer(g, i, w.id)}`; }).join('')}</section>${add('line')}`
       : `<section class="card empty">${icon('weight', 40)}<h3>No exercises yet</h3><p class="dim">Choose as many as you want in one go.</p>${add('big')}</section>`}
     ${inSplits(w.id).length ? '' : btn('toSplit', `${icon('plus', 18)} Add to a split`, 'line', `data-id="${w.id}"`)}
     ${items.length && extra.length ? `<section class="card"><h3>Extra credit</h3>${extra.map((q) => questRow(q)).join('')}</section>` : ''}
   </main>${items.length ? `<div class="cta">${btn('start', `${icon('bolt', 26)} LET'S GO`, 'big', `data-id="${w.id}" data-split="${split || ''}" data-due="${due || ''}"`)}</div>` : ''}`;
 };
+// At the top of the range of a body weight exercise: the next version, or stay with this one.
+function harderOffer(g, item, workoutId) {
+  const id = g.next && !item.keep && E.nextVersion(item.ex, data), at = `data-id="${workoutId}" data-ex="${item.ex}"`;
+  return id ? `<div class="note offer">${icon('up', 20)}<span>Ready for <b>${esc(E.getEx(id).name)}</b>?</span>${btn('harder', 'Switch', 'text', `${at} data-to="${id}"`)}${btn('harder', 'Not now', 'text dim', at)}</div>` : '';
+}
 const stepper = (a, label, attrs, minus, plus, min = false) => `<span class="stepper">${btn(a, icon('minus', 20), '', `${attrs} data-d="-1" aria-label="${minus}" ${min ? 'disabled' : ''}`)}<b>${label}</b>${btn(a, icon('plus', 20), '', `${attrs} data-d="1" aria-label="${plus}"`)}</span>`;
 const editWorkout = (w) => `${head('Edit workout', btn('edit', 'Done', 'text accent', 'data-on=""'))}<main class="pad-cta">
     <label class="field">Name<input data-i="workoutName" data-id="${w.id}" maxlength="40" autocomplete="off" value="${esc(w.name)}"></label>
     <section class="card"><div class="field">Type<div class="kinds">${Object.entries(KINDS).map(([k, x]) => { const on = k === E.kind(w); return btn('kind', `<span class="dot ${x.look}" style="--c:${x.color}">${on ? icon('check', 18) : ''}</span>${x.name}`, on ? 'on' : '', `data-id="${w.id}" data-k="${k}" aria-pressed="${on}"`); }).join('')}</div></div>
       <div class="between"><span><span class="dim small block">Splits</span>${esc(inSplits(w.id).map((s) => s.name).join(', ') || 'None')}</span>${btn('toSplit', `${icon('plus', 16)} Add to a split`, 'text', `data-id="${w.id}"`)}</div></section>
     ${w.items.map((i, n) => { const e = E.getEx(i.ex); if (!e) return ''; const g = suggestion(i), at = `data-id="${w.id}" data-n="${n}"`;
-      const fits = Object.entries(E.T.schemes).filter(([k, s]) => s.fits.includes(e.type) && (k !== 'bodyweight' || e.type === 'body' || [e.scheme, g.scheme.id].includes(k)));
+      const fits = Object.entries(E.T.schemes).filter(([k, s]) => !s.program && s.fits.includes(e.type) && (k !== 'bodyweight' || e.type === 'body' || [e.scheme, g.scheme.id].includes(k)));
       return `<section class="card"><div class="ex">${img(e)}<b class="grow">${esc(e.name)}</b>${btn('removeItem', icon('trash', 20), 'mini', `${at} aria-label="Remove ${esc(e.name)}"`)}</div>
       ${fits.length > 1 ? `<div class="seg" style="--n:${fits.length}">${fits.map(([k, s]) => btn('scheme', `${s.name}<small>${s.min}–${s.max} ${UNIT[s.unit]}</small>`, k === g.scheme.id ? 'on' : '', `${at} data-k="${k}" aria-pressed="${k === g.scheme.id}"`)).join('')}</div>` : `<span class="target">${g.min}–${g.max} ${UNIT[g.unit]}</span>`}
       <div class="between">${stepper('sets', plural(g.sets, 'set'), at, 'Fewer sets', 'More sets', g.sets < 2)}
@@ -318,15 +344,19 @@ V.live = () => {
   const open = a.items.findIndex((i) => i.sets.some((s) => !s.done));
   return `<header class="top">${btn('tab', icon('down'), 'round', 'data-to="home" aria-label="Minimize"')}<h1>${esc(a.name)}</h1>${btn('finish', 'Finish', 'text accent')}</header>
   <main class="live pad-cta"><section class="card slim"><div class="split">${todayMap(a.items, 'small')}${todayBars(t)}</div></section>
+  ${a.slot != null && state.run?.card ? `<div class="chips">${cardChip(state.run.card)}${['cooldown', 'turbine'].includes(state.run.card.id) && !a.items.some((i) => i.card) ? btn('cardAdd', `${icon('plus', 16)} Add it`, 'chip on') : ''}</div>` : ''}
   ${a.items.map((it, n) => {
     const e = E.getEx(it.ex), g = suggestion(it), f = FIELDS[e.type], last = state.ex[it.ex]?.history.slice(-1)[0];
     let count = 0;
+    const boss = it.boss, fought = boss && E.bossResult({ ...it, sets: it.sets.filter((s) => s.done) });
     return `<section class="card work ${n === open ? 'now' : ''} ${it.sets.every((s) => s.done) ? 'complete' : ''}">
       <div class="ex">${img(e)}<div class="grow"><div class="between"><b>${esc(e.name)}</b>${btn('itemMenu', '•••', 'dots', `data-n="${n}" aria-label="Options for ${esc(e.name)}"`)}</div>
       <span class="target">${fmtTarget(g)}${arrow(g)}</span><small class="dim">${last ? `Last: ${fmtSets(e, last.sets)}` : g.why}</small>
       ${g.aim ? `<small class="accent">Aim: ${g.aim.join(', ')} ${UNIT[g.unit]}</small>` : last ? `<small class="accent">${g.why}</small>` : ''}</div></div>
-      <div class="sets">${it.sets.map((s, i) => `<div class="set ${s.done ? 'done' : ''}">
-        ${btn('warm', s.warm ? 'W' : ++count, 'no ' + (s.warm ? 'w' : ''), `data-n="${n}" data-s="${i}" aria-label="${s.warm ? 'Warm-up set' : 'Work set'}, tap to switch"`)}
+      ${boss ? `<div class="bossline ${fought.win ? 'won' : ''}">${icon('skull', 26)}<span class="grow"><b>${esc(boss.name)}</b><small>${bossGoalText(boss)}</small></span>${fought.win ? '<small class="when">Defeated</small>' : btn('fight', it.met ? 'Replay' : 'FIGHT', 'fight', `data-n="${n}"`)}</div>` : ''}
+      ${e.type === 'cardio' ? `<div class="seg slimseg">${[[false, 'Easy'], [true, 'Hard']].map(([v, t]) => btn('effort', `${t}<small>${v ? 'You cannot talk easily' : 'You can talk'}</small>`, (it.hard ?? e.hard) === v ? 'on' : '', `data-n="${n}" data-v="${v ? 1 : ''}" aria-pressed="${(it.hard ?? e.hard) === v}"`)).join('')}</div>` : ''}
+      <div class="sets">${it.sets.map((s, i) => `<div class="set ${s.done ? 'done' : ''} ${s.boss ? 'duel' : ''}">
+        ${s.boss ? `<span class="no bad" role="img" aria-label="Boss try">${icon('skull', 20)}</span>` : btn('warm', s.warm ? 'W' : ++count, 'no ' + (s.warm ? 'w' : ''), `data-n="${n}" data-s="${i}" aria-label="${s.warm ? 'Warm-up set' : 'Work set'}, tap to switch"`)}
         ${f.map((k) => `<label><input inputmode="decimal" autocomplete="off" data-i="set" data-k="${k}" data-n="${n}" data-s="${i}" value="${FIELD[k].get(s)}" placeholder="–" aria-label="${esc(e.name)} set ${i + 1} ${FIELD[k].label()}"><span>${FIELD[k].label()}</span></label>`).join('')}
         ${btn('done', icon('check', 24), 'tick', `data-n="${n}" data-s="${i}" aria-pressed="${!!s.done}" aria-label="Set ${i + 1} done"`)}</div>`).join('')}</div>
       ${liveLine(it)}
@@ -342,9 +372,10 @@ V.summary = ({ id }) => {
   const t = E.tally(s.items);
   const nSets = s.items.reduce((n, i) => n + i.sets.length, 0);
   const was = levelList(r.before), rows = levelList(r.after).map((m, i) => ({ ...m, was: was[i].level, gain: r.partGains[m.id] })).filter((m) => m.gain > 0);
-  const picking = r.perkChoices && !s.perk && state.run?.sessions.at(-1) === id;
+  const picks = state.sessions.at(-1)?.id === id && E.cards(data, state), card = r.card && cardOf(r.card);
   const list = [
-    r.boss && [r.boss.win ? 'skull' : 'shield', r.boss.win ? `${esc(r.boss.name)} defeated` : `${esc(r.boss.name)} survived`, r.boss.win ? `+${E.T.run.bossXp}` : r.boss.complete ? 'Beat one last result next time' : 'Finish every planned set next time'],
+    r.boss && ['skull', r.boss.win ? `${esc(r.boss.name)} defeated` : `${esc(r.boss.name)} won this time`, r.boss.win ? `+${E.T.boss.xp}` : r.boss.type === 'test' ? 'One-rep max corrected' : 'No XP lost'],
+    card && (card.xp || !r.card.won) && [card.icon, `Card: ${esc(card.name)}`, r.card.won ? `+${card.xp}` : 'Not this time'],
     r.runDone && ['flame', `Run ${r.run.n} complete`, `+${E.T.run.completeXp}`],
     ...r.goals.map((g) => ['target', `Goal reached: ${esc(goalText(g))}`, `+${E.T.goalXp}`]),
     ...r.skills.map((k) => ['lock', `Skill unlocked: ${esc(k.name)}`, esc(k.text)]),
@@ -354,7 +385,7 @@ V.summary = ({ id }) => {
   return `${head(esc(s.name), btn('deleteSession', icon('trash', 20), 'round', `data-id="${id}" aria-label="Delete this workout"`))}<main class="pad-cta">
     <section class="score"><small>${date(s.end)}</small><b>${r.score}</b><span>points</span><p class="dim">${plural(nSets, 'set')} in ${Math.max(1, Math.round((s.end - s.start) / 6e4))} min</p></section>
     <section class="card"><h3>Muscles lit up</h3><div class="split">${todayMap(s.items)}${todayBars(t)}</div></section>
-    ${picking ? `<section class="card"><h3>Choose a perk for this run</h3><div class="perks">${r.perkChoices.map((p) => btn('perk', `${icon(p.icon, 30)}<b>${esc(p.name)}</b><small>${esc(p.text)}</small>`, 'perkcard', `data-id="${id}" data-p="${p.id}"`)).join('')}</div></section>` : ''}
+    ${picks ? `<section class="card"><div><h3>Choose a card</h3><p class="dim small">For your next workout: ${esc(E.nextUp(data).workout.name)}. You lose nothing if you miss it.</p></div><div class="perks">${picks.map((p) => btn('perk', `<em>${KIND[p.kind]}</em>${icon(p.icon, 30)}<b>${esc(p.name)}</b><small>${esc(p.text)}</small><strong>${p.xp ? `+${p.xp} XP` : 'Protection'}</strong>`, `perkcard ${p.kind}`, `data-id="${id}" data-p="${p.id}" data-ex="${p.ex || ''}"`)).join('')}</div></section>` : ''}
     ${list.length ? `<section class="card">${list.map(([i, a, b]) => `<div class="event">${icon(i, 20)}<span class="grow">${a}</span><span class="accent">${b}</span></div>`).join('')}</section>` : ''}
     <section class="card"><div class="between"><h3>Levels</h3><small class="dim">Weekly bonus included</small></div><div class="lgrid">${rows.map((m) => levelCell(m, m.level > m.was ? `LV ${m.was} → ${m.level}` : `LV ${m.level}`, `<small class="dim">+${Math.round(m.gain)} XP</small>`, 'grow-in')).join('')}</div></section>
     <section class="card"><h3>Sets</h3>${s.items.filter((i) => i.sets.length && E.getEx(i.ex)).map((i) => `<p class="log"><b>${esc(E.getEx(i.ex).name)}</b><br><span class="dim">${fmtSets(E.getEx(i.ex), i.sets)}</span></p>`).join('')}</section>
@@ -440,7 +471,9 @@ V.exercise = ({ id }) => {
     <section class="card"><div class="between"><h3>Level ${L.level}</h3><span class="dim small">${L.left} XP to next</span></div>${bar(L.progress, THEME.accent)}
       <div class="chips"><span class="chip">${esc(e.equipment)}</span>${e.muscles.cardio ? `<span class="chip on">Cardio</span>` : ''}</div></section>
     ${Object.keys(e.parts).length ? `<section class="card"><h3>Muscles</h3><div class="worked">${exerciseMap(e, 'both', null)}<div>${[['Main', e.main, 'on'], ['Helping', e.helps, '']].map(([t, l, on]) => [t, l.filter((p) => PARTS[p]), on]).filter(([, l]) => l.length).map(([t, l, on]) => `<h4>${t}</h4><div class="chips">${l.map((p) => `<span class="chip ${on}">${PARTS[p].name}</span>`).join('')}</div>`).join('')}</div></div></section>` : ''}
-    <section class="card"><h3>Next time</h3><p class="target">${E.T.schemes[g.scheme.id].name}: ${fmtTarget(g)}</p><small class="dim">${g.why}</small></section>
+    ${liftCard(id)}
+    <section class="card"><h3>Next time</h3><p class="target">${g.program ? '' : g.scheme.name + ': '}${fmtTarget(g)}</p><small class="dim">${g.why}</small></section>
+    ${programCard(id)}
     ${hist.length ? `<section class="card"><div class="between"><h3>${label}</h3><b class="accent">${val(x.best)}</b></div>${chart(hist.slice(-20).map((h) => h.best))}
       ${hist.slice(-5).reverse().map((h) => `<p class="log"><span class="dim">${date(h.t)}</span> ${fmtSets(e, h.sets)}</p>`).join('')}</section>` : '<p class="dim center">No sets recorded yet.</p>'}
     ${stack.at(-2)?.sel ? btn('pickHere', stack.at(-2).sel.includes(id) ? 'Remove from my selection' : `${icon('plus', 20)} Select this exercise`, 'big alt', `data-ex="${esc(id)}"`) : btn('addTo', `${icon('plus', 20)} Add to a workout`, 'big alt', `data-ex="${esc(id)}"`)}
@@ -449,6 +482,24 @@ V.exercise = ({ id }) => {
       <label class="field">XP multiplier for this exercise<input inputmode="decimal" data-c="labXp" data-id="${esc(id)}" value="${num(E.T.exercises[id]?.xp ?? 1)}"></label></section>` : ''}
   </main>`;
 };
+// Squat, bench press and deadlift: the color of the strength, next to the body weight.
+function liftCard(id, small) {
+  const t = E.strengthTier(id, state, data.settings, data.profile.sex);
+  if (!t) return '';
+  const [, color, name] = TIERS[t.tier], e = E.getEx(id), next = TIERS[t.tier + 1];
+  const text = !data.settings.bodyweight ? 'Add your body weight in Settings.' : !t.max ? 'Not trained yet' : next ? `${next[2][0].toUpperCase() + next[2].slice(1)} from ${fmtMax(t.next)}` : 'The highest color';
+  const line = `<div class="lcell"><div class="between"><span>${small ? esc(e.name) : 'One-rep max'}</span><b style="color:${color}">${t.max ? `${fmtMax(t.max)}, ${num(t.ratio, 2)} × body` : 'New'}</b></div>${bar(t.share, color)}<small class="dim">${text}</small></div>`;
+  return small ? btn('go', line, 'plain', `data-to="exercise" data-id="${id}"`) : `<section class="card"><h3>Strength: <span style="color:${color}">${name}</span></h3>${line}</section>`;
+}
+const fmtMax = (kg) => `${num(kg / E.unitKg(U()), 0)} ${U()}`;
+const onProgram = (id) => state.programs.find((p) => p.ex === id && !p.end && (E.T.programs[p.kind].perWeek === 1 || p.done < p.size));
+function programCard(id) {
+  const list = Object.entries(E.T.programs).filter(([, p]) => p.lifts.includes(id)), on = onProgram(id);
+  if (!list.length) return '';
+  if (on) { const P = E.T.programs[on.kind], n = P.perWeek === 1 ? on.done % P.weeks : on.done, of = P.perWeek === 1 ? P.weeks : on.size;
+    return `<section class="card"><div class="between"><h3>${E.T.schemes[on.kind].name}</h3><span class="dim small">${n} of ${of} workouts</span></div>${bar(n / of, THEME.accent)}<small class="dim">${P.text}</small>${btn('endProgram', 'Stop this program', 'line', `data-id="${on.id}"`)}</section>`; }
+  return `<section class="card"><h3>Programs</h3>${list.map(([k, p]) => btn('program', `<span class="grow"><b>${E.T.schemes[k].name}</b><small class="dim">${p.text}</small></span>${icon('next', 18)}`, 'plain hist', `data-kind="${k}" data-ex="${id}"`)).join('')}</section>`;
+}
 function chart(v) {
   if (v.length < 2) return '';
   const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
@@ -465,11 +516,12 @@ V.quests = () => {
   const w = state.week, plan = E.weekLength(data);
   return `<header class="top"><span class="round ghost"></span><h1>Quests</h1><span class="round ghost"></span></header><main>
     <section class="card main-quest"><small class="accent">MAIN QUEST THIS WEEK</small><h2>${plan ? 'Finish your week' : 'Choose your splits on Home'}</h2>${bar(plan ? w.sessions / plan : 0, THEME.accent)}<div class="between small dim"><span>${w.sessions} of ${plan} workouts</span><span>+${E.T.mainQuestXp} XP</span></div></section>
-    <section class="card"><h3>Side quests</h3><p class="dim small">Extra credit. New ones every Monday.</p>${w.quests.map(questRow).join('')}</section>
+    <section class="card"><h3>Side quests</h3><p class="dim small">Made for your plan. New ones every Monday.</p>${w.quests.map(questRow).join('') || '<p class="dim">Choose your splits first.</p>'}</section>
+    ${plan ? `<section class="card"><h3>Boss of the week</h3>${bossLine(weekBoss())}${weekBoss() && !w.fight ? `<p class="dim small">${BOSS_WHY[w.boss.type]} Win: +${E.T.boss.xp} XP. If it wins, you lose nothing.</p>` : ''}</section>` : ''}
     <section class="card"><h3>My main goals</h3>${data.goals.map((g) => { const best = state.ex[g.ex]?.max[g.kind] || 0, ok = state.goalsDone[g.id];
       return `<div class="quest ${ok ? 'done' : ''}"><div class="between"><span>${ok ? icon('check', 16) + ' ' : ''}${esc(goalText(g))}</span>${btn('dropGoal', icon('x', 16), 'mini', `data-id="${g.id}" aria-label="Remove goal"`)}</div>${bar(ok ? 1 : best / g.target, '#ff4f9a')}<small class="dim">${ok ? `Reached ${date(ok)}` : `Best so far: ${best ? goalAmount(g, best) : 'none'}`}</small></div>`; }).join('') || '<p class="dim">Choose a target, like a 100 kg squat.</p>'}
       ${btn('go', `${icon('plus', 18)} Add a goal`, 'line', 'data-to="picker" data-mode="goal"')}</section>
-    <section class="card"><h3>Past runs</h3>${state.runs.filter((r) => r.end).slice(-6).reverse().map((r) => `<div class="event">${icon(r.end === 'done' ? (r.boss?.win ? 'skull' : 'flame') : 'x', 20)}<span class="grow">Run ${r.n}: ${r.end === 'done' ? (r.boss?.win ? 'boss defeated' : 'complete') : `ended at ${r.sessions.length} of ${r.length}`}</span><b>${r.score}</b></div>`).join('') || '<p class="dim">Each week of training is a run. Finish it to beat the boss.</p>'}</section>
+    <section class="card"><h3>Past runs</h3>${state.runs.filter((r) => r.end).slice(-6).reverse().map((r) => `<div class="event">${icon(r.end === 'done' ? (r.boss?.win ? 'skull' : 'flame') : 'x', 20)}<span class="grow">Run ${r.n}: ${r.end === 'done' ? (r.boss?.win ? 'boss defeated' : 'complete') : `ended at ${r.sessions.length} of ${r.length}`}</span><b>${r.score}</b></div>`).join('') || '<p class="dim">Each week of training is a run. Finish all its workouts.</p>'}</section>
   </main>${tabs('quests')}`;
 };
 
@@ -478,6 +530,7 @@ V.body = () => { const cell = (m) => levelCell(m, m.xp > 0 ? `LV ${m.level}` : '
     <div class="scale-key" role="img" aria-label="Colors by level: ${TIERS.map(([n, , name]) => `${name} from ${n}`).join(', ')}">${TIERS.map(([n, color]) => `<span><i style="background:${color}"></i>LV ${n}</span>`).join('')}</div>
     ${PART_GROUPS.map(([title, ids]) => `<h4>${title}</h4><div class="lgrid">${levelList(state).filter((m) => ids.includes(m.id)).map(cell).join('')}</div>`).join('')}
     <h4>Heart</h4>${cell(levelList(state).at(-1))}</section>
+  <section class="card"><h3>Big lifts</h3><p class="dim small">Colored by your one-rep max compared with your body weight.</p>${Object.keys(E.T.strength.gold).map((id) => liftCard(id, true)).join('')}</section>
   <section class="card"><h3>Life skills</h3><p class="dim small">What your training gives you outside the gym.</p></section>
   ${Object.entries(TRAITS).map(([k, t]) => { const L = state.traits[k];
     return `<section class="card tree" style="--c:${t.color}"><div class="between"><h3 style="color:${t.color}">${t.name}</h3><b>LV ${L.level}</b></div>${bar(L.progress, t.color)}
@@ -552,11 +605,11 @@ const devApp = {
   tune: (t) => { data.tuning = t; rebuild(); recalc(); },
   skip: (days) => { jump += days * 864e5; Date.now = () => clock() + jump; },
   finish: (s) => { reset('summary', { id: s.id }); return playScenes(scenesFor(state.results[s.id]), data.settings.sound); },
-  startLive: (p, sec) => {
+  startLive: (p, sec, boss) => {
     const items = p.workout.items.filter((i) => E.getEx(i.ex)).map((i) => liveItem(i)), first = items[0].sets[0];
-    if ('w' in first) first.w ??= 20;
-    first.done = true; first.t = Date.now();
-    data.active = { id: uid(), start: Date.now(), workoutId: p.workout.id, name: p.workout.name, routineId: p.split.id, due: p.due, slot: p.day, runLength: E.weekLength(data), items, rest: { end: Date.now() + sec * 1000, total: sec * 1000 } };
+    if (boss) E.addBoss(items, boss, { done: false }, data.settings);
+    else { if ('w' in first) first.w ??= 20; first.done = true; first.t = Date.now(); }
+    data.active = { id: uid(), start: Date.now(), workoutId: p.workout.id, name: p.workout.name, routineId: p.split.id, due: p.due, slot: p.day, runLength: E.weekLength(data), items, rest: sec ? { end: Date.now() + sec * 1000, total: sec * 1000 } : null };
     keepAwake(); reset('live');
   },
 };
@@ -613,11 +666,11 @@ async function keepAwake() { try { wake = data.active ? await navigator.wakeLock
 // ---------- workout flow ----------
 function liveItem(item, extra = false) {
   const g = suggestion(item);
-  return { ex: item.ex, scheme: g.scheme.id, planned: g.sets, extra, sets: g.fill.map((v) => blankSet(g, v)) };
+  return { ex: item.ex, scheme: g.scheme.id, planned: g.sets, extra, ...(g.program ? { program: g.program } : {}), sets: g.fill.map((v, i) => blankSet(g, v, g.weights?.[i])) };
 }
-function blankSet(g, v) {
+function blankSet(g, v, w = g.weight) {
   const s = { done: false };
-  if (['weight', 'assist', 'carry'].includes(g.e.type)) s.w = g.weight;
+  if (['weight', 'assist', 'carry'].includes(g.e.type)) s.w = w;
   if (g.unit === 'reps') s.r = v; else s.s = g.unit === 'min' ? v * 60 : v;
   return s;
 }
@@ -629,17 +682,18 @@ function finishSession() {
     end: now - lastDone > 2 * 36e5 ? lastDone : now, // finished long after the last set: use the set's time
     routineId: a.routineId, slot: a.slot, due: a.due, runLength: a.runLength, bw: data.settings.bodyweight,
     windows: E.windows(E.week(data).flat().map((p) => p.workout.id), data.workouts),
-    items: a.items.map((i) => ({ ex: i.ex, scheme: i.scheme, planned: i.planned, ...(i.extra ? { extra: true } : {}),
-      sets: i.sets.filter((s) => s.done).map(({ w, r, s, km, warm }) => JSON.parse(JSON.stringify({ w: w ?? undefined, r: r ?? undefined, s: s ?? undefined, km: km ?? undefined, warm: warm || undefined }))) })),
+    items: a.items.map((i) => ({ ex: i.ex, scheme: i.scheme, planned: i.planned, ...(i.extra ? { extra: true } : {}), ...(i.boss ? { boss: i.boss } : {}), ...(i.program ? { program: i.program } : {}), ...(i.hard != null ? { hard: i.hard } : {}),
+      sets: i.sets.filter((s) => s.done).map(({ w, r, s, km, warm, boss }) => JSON.parse(JSON.stringify({ w: w ?? undefined, r: r ?? undefined, s: s ?? undefined, km: km ?? undefined, warm: warm || undefined, boss: boss || undefined }))) })),
   };
   data.sessions.push(session);
   data.active = null;
   changed(); keepAwake();
+  for (const p of state.programs) if (!p.end && p.size > 3 && p.done >= p.size) { data.programs.find((x) => x.id === p.id).end = now; dropProgram(p.id); changed(); } // last day of a program
   return session.id;
 }
 function scenesFor(r) {
   const out = [];
-  if (r.boss?.win) out.push({ kind: 'boss', title: 'Boss defeated', text: r.boss.name, sub: `+${E.T.run.bossXp} XP`, color: '#ff5555' });
+  if (r.boss?.win) out.push({ kind: 'boss', title: 'Boss defeated', text: r.boss.name, sub: `+${E.T.boss.xp} XP`, color: '#ff5555' });
   if (r.runDone) out.push({ kind: 'run', title: 'Run complete', text: `Run ${r.run.n}`, sub: 'You finished the whole week.', color: '#ffc233' });
   for (const g of r.goals) out.push({ kind: 'goal', title: 'Main goal reached', text: goalText(g), sub: `+${E.T.goalXp} XP`, color: '#ff4f9a' });
   for (const s of r.skills) out.push({ kind: 'skill', title: 'Skill unlocked', text: s.name, sub: s.text, color: TRAITS[Object.keys(E.T.skills).find((k) => E.T.skills[k].some((x) => x.id === s.id))].color });
@@ -669,6 +723,8 @@ function place(s, id, day) {
 const leave = (s, id) => { s.workouts = s.workouts.filter((x) => x !== id); s.days = s.days.map((x) => (x === id ? null : x)); };
 const lineOf = (w) => `<b>${esc(w.name)}</b><small>${esc(inside(w))}</small>`;
 const newItem = (ex) => ({ ex, scheme: E.getEx(ex).scheme, sets: null });
+// The short workouts added by a program leave the plan with it.
+function dropProgram(id) { data.plan = data.plan.filter((x) => x !== 'p-' + id); data.routines = data.routines.filter((r) => r.id !== 'p-' + id); data.workouts = data.workouts.filter((w) => w.id !== 'p-' + id); }
 const toggle = (l, x) => { const i = l.indexOf(x); if (i < 0) l.push(x); else l.splice(i, 1); };
 const A = {
   back,
@@ -716,7 +772,49 @@ const A = {
     const p = d.due ? { split: getSplit(d.split), due: d.due } : E.planned(data, Date.now()).find((x) => x.workout.id === w.id && !x.session);
     data.active = { id: uid(), start: Date.now(), workoutId: w.id, name: w.name, routineId: p?.split.id || null, due: p?.due, slot: p ? dayOf(new Date(`${p.due}T12:00`)) : null, runLength: p ? E.weekLength(data) || 1 : null,
       items: w.items.filter((i) => E.getEx(i.ex)).map((i) => liveItem(i)), rest: null };
+    const boss = E.bossFor(data, state, w.id, p?.due);
+    if (boss) E.addBoss(data.active.items, boss, { done: false }, data.settings);
     persist(); keepAwake(); reset('live');
+  },
+  // The boss: its entrance when it has been drawn, then the fight is the marked set.
+  fight: async (d) => {
+    const it = data.active.items[d.n]; it.met = true; persist();
+    if (FIGHTERS[it.boss.id]) await bossIntro(it.boss.id, { goal: bossGoalText(it.boss, true), sound: data.settings.sound }).catch(() => {});
+    render(true); document.querySelectorAll('.work')[d.n]?.scrollIntoView({ block: 'center' });
+  },
+  effort: (d) => { data.active.items[d.n].hard = !!d.v; persist(); render(true); },
+  cardAdd: () => {
+    const run = state.run.card.id === 'turbine', e = E.getEx(run ? 'walking' : state.week.quests.find((q) => q.id === 'stretch')?.ex || 'hamstring-stretch'), it = liveItem(newItem(e.id), true);
+    it.card = true; it.planned = run ? 1 : 2; it.sets = run ? [{ done: false, s: 600 }] : it.sets.slice(0, 2);
+    data.active.items.push(it); persist(); render(true); toast(`${e.name} added at the end.`);
+  },
+  harder: (d) => {
+    const i = getWorkout(d.id).items.find((x) => x.ex === d.ex);
+    if (d.to) { i.ex = d.to; i.scheme = E.getEx(d.to).scheme; warmImages([d.to]); } else i.keep = true;
+    changed(); render(true); toast(d.to ? `${E.getEx(d.to).name} replaces ${E.getEx(d.ex).name}.` : 'You keep adding reps.');
+  },
+  // programs
+  program: async (d) => {
+    const P = E.T.programs[d.kind], S = E.T.schemes[d.kind], x = E.programInfo(d.kind, d.ex, data, state), e = E.getEx(d.ex);
+    if (!x.max) return toast(`Do ${e.name} once first: the weights come from your one-rep max.`);
+    const missing = Math.max(0, P.perWeek - x.days), bits = [`<p>${P.text}</p>`, `<p class="dim">Your one-rep max is about ${fmtMax(x.max)}. The program uses ${Math.round(P.of * 100)}% of it: <b>${fmtMax(x.training)}</b>.</p>`,
+      x.notes.includes('weak') ? `<div class="note warn">${icon('info', 20)}<span>It is meant for a one-rep max above ${fmtMax(x.need)}. A normal plan will probably make you stronger for now.</span></div>` : '',
+      x.notes.includes('young') ? `<div class="note warn">${icon('info', 20)}<span>It is very hard. Start it only after a year of regular training.</span></div>` : '',
+      missing ? `<p class="dim">${e.name} is in your week ${plural(x.days, 'time')}. The app adds ${plural(missing, 'short workout')} on your free days.</p>` : ''];
+    if (await sheet(`${S.name}: ${e.name}`, bits.join(''), [['ok', x.notes.length ? 'Start anyway' : 'Start', x.notes.length ? 'line' : 'big'], ['', 'Not now', x.notes.length ? 'big' : 'line']]) !== 'ok') return;
+    const id = uid();
+    if (missing) {
+      const w = { id: 'p-' + id, name: `${S.name}, ${e.name}`, items: [{ ex: d.ex, scheme: e.scheme, sets: null }] }, split = { id: 'p-' + id, name: w.name, workouts: [w.id], days: Array(7).fill(null) };
+      const gap = (day, busy) => Math.min(7, ...busy.map((b) => Math.min((day - b + 7) % 7, (b - day + 7) % 7))), lift = E.week(data).flatMap((l, i) => (l.some((p) => p.workout.items.some((y) => y.ex === d.ex)) ? [i] : [])), full = E.week(data).flatMap((l, i) => (l.length ? [i] : []));
+      for (let k = 0; k < missing; k++) { const day = [0, 1, 2, 3, 4, 5, 6].filter((i) => !lift.includes(i)).reduce((a, i) => { const v = gap(i, lift) * 2 - (full.includes(i) ? 1 : 0); return !a || v > a[1] ? [i, v] : a; }, null)[0]; split.days[day] = w.id; lift.push(day); }
+      data.workouts.push(w); data.routines.push(split); data.plan.push(split.id);
+    }
+    (data.programs ||= []).push({ id, kind: d.kind, ex: d.ex, max: x.training, unit: U(), start: Date.now() });
+    changed(); render(true); toast(`${S.name} starts with your next ${e.name}.`);
+  },
+  endProgram: async (d) => {
+    if (await sheet('Stop this program?', '<p class="dim">Your history stays. Your next weights come from your one-rep max.</p>', [['', 'Keep going', 'big'], ['yes', 'Stop it', 'line danger']]) !== 'yes') return;
+    data.programs.find((p) => p.id === d.id).end = Date.now(); dropProgram(d.id); changed(); render(true);
   },
   warm: (d) => { const s = data.active.items[d.n].sets[d.s]; s.warm = !s.warm; persist(); render(true); },
   done: (d) => {
@@ -730,13 +828,22 @@ const A = {
       const known = liveStats(it).known;
       s.done = true; s.t = Date.now();
       // The next sets follow the one just done, except the reps you typed yourself.
-      const rest_ = s.warm ? [] : it.sets.slice(+d.s + 1).filter((x) => !x.done && !x.warm), was = s.w;
+      const rest_ = s.warm || s.boss || it.program || it.boss?.total ? [] : it.sets.slice(+d.s + 1).filter((x) => !x.done && !x.warm), was = s.w;
       for (const x of rest_) {
         const n = E.follow(it.ex, it.scheme, s, x.w === was || x.w == null ? x.r : null, known, data.settings);
         if (!n) break;
         if (x.own) continue;
         if (n.w !== was && x === rest_[0]) toast(`${n.w > was ? 'Too light' : 'Too heavy'}. Next sets: ${fmtW(n.w)} × ${n.r}`);
         x.w = n.w; x.r = n.r;
+      }
+      if (it.boss && (s.boss || it.boss.total)) {
+        const f = E.bossResult({ ...it, sets: it.sets.filter((x) => x.done) }), n = it.sets.filter((x) => x.boss).length;
+        if (f.win) toast(`${it.boss.name} is defeated!`);
+        else if (s.boss && n < E.T.boss.tries && it.sets.filter((x) => x.boss).every((x) => x.done)) {
+          const again = { ...s, ...(it.boss.r ? { r: it.boss.r } : { s: it.boss.s }), w: it.boss.w ?? s.w, done: false, t: undefined, own: undefined };
+          if (it.sets.length > n && !it.sets[+d.s + 1]?.done) it.sets.splice(+d.s + 1, 1, again); else it.sets.splice(+d.s + 1, 0, again); // the second try takes the place of a set
+          toast('Not yet. Rest well: one try left.');
+        }
       }
       const rest = E.schemeOf(it, e).rest;
       data.active.rest = rest && data.active.items.some((i) => i.sets.some((x) => !x.done)) ? { end: Date.now() + rest * 1000, total: rest * 1000 } : null;
@@ -763,7 +870,7 @@ const A = {
     reset('summary', { id });
     await playScenes(scenesFor(state.results[id]), data.settings.sound);
   },
-  perk: (d) => { data.sessions.find((s) => s.id === d.id).perk = d.p; changed(); toast('Perk active until the end of this run.'); render(true); },
+  perk: (d) => { data.sessions.find((s) => s.id === d.id).perk = { id: d.p, ...(d.ex ? { ex: d.ex } : {}) }; changed(); toast(`${cardOf(state.run?.card)?.name || 'Card'} is ready for your next workout.`); render(true); },
   deleteSession: async (d) => { if (await sheet('Delete this workout?', '<p class="dim">Its sets and XP are removed. This cannot be undone.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) { data.sessions = data.sessions.filter((s) => s.id !== d.id); data.sessionsAtBackup = Math.min(data.sessionsAtBackup, data.sessions.length); changed(); back(); } },
   // workouts and splits
   newWorkout: () => go('newWorkout', { title: '', m: [], split: '', sel: [] }),
@@ -901,7 +1008,7 @@ const A = {
     }
     if (d.id === 'beep') return beep();
     if (d.id === 'dive') return dive(() => {}, data.settings.sound);
-    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
+    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5', press: 'OVERHEAD PRESS 50 KG X 5', pull: 'PULL-UP 8 REPS', dip: 'DIP 12 REPS', row: 'BARBELL ROW 70 KG X 8' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
     if (d.id === 'weekbuild') return buildWeek(weekColors(), () => {}, data.settings.sound);
     if (d.id === 'arrow') { const t = dayOf(Date.now()); stack = [{ name: 'home' }]; data.seenDay = dayKey(Date.now()); arrowFrom = t ? t - 1 : 6; render(); return $('.board')?.scrollIntoView({ block: 'center' }); }
     const id = d.id.split(':')[1];
@@ -961,8 +1068,8 @@ const I = {
       const it = data.active.items[n], g = suggestion(it), x = liveStats(it), reps = x.e.type === 'weight' && g.unit === 'reps' && sets[s].w != null;
       for (let i = +s; i < sets.length; i++) if (!sets[i].done && !sets[i].warm) { // same weight for the next sets, and the reps you can expect with it
         const show = (key) => { $(`input[data-n="${n}"][data-s="${i}"][data-k="${key}"]`).value = FIELD[key].get(sets[i]); };
-        if (i > +s) { sets[i].w = sets[s].w; show('w'); }
-        const r = !reps || sets[i].own ? null : g.weight != null && Math.abs(sets[s].w - g.weight) < 0.01 ? g.fill[i] ?? g.fill.at(-1) : E.repsAt(x.e, g.scheme, sets[s].w, x.max, data.settings.bodyweight);
+        if (i > +s) { if (g.program || sets[i].boss !== sets[s].boss) continue; sets[i].w = sets[s].w; show('w'); }
+        const r = !reps || sets[i].own ? null : g.weight != null && Math.abs(sets[s].w - g.weight) < 0.01 ? g.fill[i] ?? g.fill.at(-1) : g.program || it.boss ? null : E.repsAt(x.e, g.scheme, sets[s].w, x.max, data.settings.bodyweight);
         if (r) { sets[i].r = r; show('r'); }
       }
     }

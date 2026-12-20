@@ -86,9 +86,9 @@ near(E.derive(D(two), T0 + 19 * DAY).muscles.chest.xp, xp(19).xp, 'same drop wit
 
 // soft cap, secondary share, cardio
 const r1 = E.derive(D(one), T0).results[one[0].id];
-near(r1.gains.chest, 72, 'chest xp'); near(r1.gains.arms, 36, 'arms half');
+near(r1.gains.chest, 60.8, 'chest xp: the best of the muscle (10) and strength (10.4, then 5.2) values'); near(r1.gains.arms, 30.4, 'arms half');
 const many = S(0, [['bench-press', 'heavy', R(80, ...Array(12).fill(6))]]);
-near(E.derive(D([many]), T0).results[many.id].gains.chest, 12 * 11.5, 'soft cap');
+near(E.derive(D([many]), T0).results[many.id].gains.chest, 2 * 10.4 + 9 * 10 + 5, 'soft cap');
 const runx = S(0, [['running', 'steady', [{ s: 1800, km: 5 }]]]);
 let d = E.derive(D([runx]), T0);
 near(d.results[runx.id].gains.cardio, 75, 'cardio xp'); ok(d.unlocked.run5 && d.unlocked.cardio30 && !d.unlocked.run10, 'run skills');
@@ -96,19 +96,38 @@ near(d.results[runx.id].gains.cardio, 75, 'cardio xp'); ok(d.unlocked.run5 && d.
 // runs, perks, boss
 const slot = (day, i, items, more) => S(day, items, { slot: i, routineId: 'r-full', runLength: 3, windows: win, ...more });
 const b = (w, ...r) => [['bench-press', 'heavy', R(w, ...r)]];
-let run = [slot(0, 0, b(80, 5, 5, 5, 5), {}), slot(2, 1, b(80, 5, 5, 5, 5)), slot(4, 2, b(80, 6, 5, 5, 5))];
+const G = { id: 'bench', name: 'Bench Kong', type: 'reps', ex: 'bench-press', w: 80, r: 6 };
+const duel = (goal, sets, more = {}) => ({ ...slot(4, 2, [['bench-press', 'heavy', sets]], more), items: [{ ex: 'bench-press', scheme: 'heavy', planned: 4, sets, boss: goal }] });
+const hit = (w, r) => ({ w, r, boss: true });
+let run = [slot(0, 0, b(80, 5, 5, 5, 5), {}), slot(2, 1, b(80, 5, 5, 5, 5)), duel(G, [hit(80, 5), hit(80, 6), ...R(80, 5, 5)])];
 d = E.derive(D(run), T0 + 4 * DAY);
-ok(d.results[run[0].id].perkChoices.length === 3, '3 perks');
-ok(d.results[run[2].id].boss.win && d.results[run[2].id].runDone && d.runs[0].end === 'done' && !d.run, 'boss beaten');
-ok(d.results[run[2].id].quests.some((q) => q.main), 'main quest');
-run[2].items[0].sets = R(80, 5, 5, 5, 5);
-ok(!E.derive(D(run), T0 + 4 * DAY).results[run[2].id].boss.win, 'boss needs progress');
-run[0].perk = E.derive(D(run), T0).results[run[0].id].perkChoices[0].id;
-ok(E.derive(D(run), T0 + 2 * DAY).runs[0].perks.length === 1, 'perk kept');
+const won = d.results[run[2].id];
+ok(won.boss.win && won.runDone && d.runs[0].end === 'done' && !d.run && d.ex['bench-press'].notch === 1, 'boss beaten on the second try, one notch harder');
+ok(won.quests.some((q) => q.main), 'main quest');
+run[2] = duel(G, [hit(80, 5), hit(80, 5), ...R(80, 5, 5)]);
+d = E.derive(D(run), T0 + 4 * DAY); const lost = d.results[run[2].id];
+ok(!lost.boss.win && lost.boss.tried && lost.boss.got === 5 && d.ex['bench-press'].notch === 0 && won.score - lost.score > 80, 'boss lost: no bonus, nothing taken away', [won.score, lost.score]);
+run[2] = duel(G, R(80, 5, 5)); ok(E.derive(D(run), T0 + 4 * DAY).results[run[2].id].boss === null, 'no attempt, no fight');
+{ const l = [slot(0, 0, b(70, 4, 4, 4, 4)), slot(2, 1, b(70, 4, 4, 4, 4)), duel({ ...G, w: 70, r: 5 }, [hit(70, 4), hit(70, 4), ...R(70, 4, 4)])], x = sug(l, 'bench-press', 'heavy', 6);
+  ok(x.weight === 70 && x.kind === 'same', 'a lost boss keeps the next weight', [x.weight, x.kind, x.why]); }
+const test_ = { ...G, type: 'test', w: 100, r: 5 }, heavy3 = [slot(0, 0, b(80, 10, 10)), slot(2, 1, b(80, 10, 10)), duel(test_, [hit(100, 1), hit(100, 1), ...R(70, 5, 5)])];
+const corrected = E.derive(D(heavy3), T0 + 4 * DAY).ex['bench-press'].history;
+ok(Math.abs(E.reference(E.getEx('bench-press'), corrected, [], null) - 100) < 1e-6 && corrected[0].best > 106, 'a lost test corrects the one-rep max, the records stay', corrected.map((h) => h.ref));
+for (const [goal, sets, want] of [[{ ...G, type: 'volume', w: 80, sets: 5, total: 23 }, R(80, 5, 5, 5, 4, 4), true], [{ ...G, type: 'volume', w: 80, sets: 5, total: 23 }, R(80, 5, 5, 4, 4, 4, 9), false], [G, [hit(77.5, 9)], false]]) ok(E.bossResult({ ex: 'bench-press', sets, boss: goal }).win === want, 'boss goal ' + goal.type, sets);
+ok(E.bossResult({ ex: 'running', sets: [{ s: 1800 }], boss: { ex: 'running', s: 1800 } }).win && E.bossResult({ ex: 'assisted-pull-up', sets: [{ w: 20, r: 8, boss: true }], boss: { ex: 'assisted-pull-up', w: 25, r: 8 } }).win, 'boss goal: cardio, less help is better');
 ok(E.derive(D(run.slice(0, 2)), T0 + 12 * DAY).runs[0].end === 'lost', 'run expires');
-const E2 = createEngine({ perks: [{ id: 'x', name: 'x', text: '', effect: { muscle: 'chest', mult: 2 } }] });
-run[0].perk = 'x'; d = E2.derive(D(run), T0 + 4 * DAY);
-near(d.results[run[1].id].gains.chest, d.results[run[0].id].gains.chest * 2, 'perk effect');
+
+// cards: fixed XP for the next workout only, never in the muscles
+const cardRun = (perk, second, at = 2) => { const l = [slot(0, 0, b(80, 5, 5, 5, 5), { perk }), second, slot(at + 2, 2, b(80, 5, 5, 5, 5))], x = E.derive(D(l), l[2].end); return { card: x.results[second.id].card, third: x.results[l[2].id].card, xp: x.player.xp, chest: x.parts.chest.xp, grace: x }; };
+const plain2 = () => slot(2, 1, b(80, 5, 5, 5, 5)), none = cardRun(undefined, plain2());
+for (const [id, second, want, xp2] of [['surge', plain2(), true, 15], ['full', plain2(), true, 20], ['full', slot(2, 1, [['bench-press', 'heavy', R(80, 5, 5), 4]]), false, 0], ['ontime', slot(2, 1, b(80, 5, 5, 5, 5), { due: dayKey(T0 + 2 * DAY) }), true, 20], ['ontime', slot(2, 1, b(80, 5, 5, 5, 5), { due: dayKey(T0 + DAY) }), false, 0],
+  ['turbine', slot(2, 1, [...b(80, 5, 5, 5, 5), ['walking', 'steady', [{ s: 600 }]]]), true, 20], ['cooldown', slot(2, 1, [...b(80, 5, 5, 5, 5), ['hamstring-stretch', 'stretch', [{ s: 30 }, { s: 30 }]]]), true, 15], ['records', plain2(), false, 0], ['records', slot(2, 1, b(80, 6, 5, 5, 5)), true, 30]]) {
+  const x = cardRun({ id }, second), y = cardRun(undefined, second); ok(x.card.won === want && x.third === null && Math.abs(x.xp - y.xp - xp2) < 1e-6 && x.chest === y.chest, 'card ' + id + ' ' + want, [x.card, x.xp - y.xp]);
+}
+ok(cardRun({ id: 'beat', ex: 'bench-press' }, slot(2, 1, b(80, 5, 5, 5, 6))).card.won && !cardRun({ id: 'beat', ex: 'bench-press' }, plain2()).card.won, 'card: beat your last time');
+ok(cardRun('surge', plain2()).xp === none.xp, 'perks of the first version are ignored');
+const bossCard = (id, r) => { const l = [slot(0, 0, b(80, 5, 5, 5, 5)), slot(2, 1, b(80, 5, 5, 5, 5), { perk: { id } }), duel(G, [hit(80, r), hit(80, r)])]; return E.derive(D(l), l[2].end).results[l[2].id].card; };
+ok(bossCard('net', 5).xp === 40 && !bossCard('net', 6).won && bossCard('bet', 6).xp === 20 && !bossCard('bet', 5).won, 'cards of the boss');
 
 // records, goals, skills, next workout, order independence
 const pr = [S(0, b(80, 5)), S(3, b(85, 5))];
@@ -275,6 +294,55 @@ near(createEngine({ growth: { regain: 1 } }).derive({ ...freshData(E), sessions:
 const jog = (m) => E.derive({ ...freshData(E), sessions: Array.from({ length: 20 }, (_, w) => [0, 2, 4].map((x) => ({ id: `j${w}${x}`, start: T0, end: T0 + (w * 7 + x) * DAY, items: [{ ex: 'running', scheme: 'steady', planned: 1, sets: [{ s: m * 60 / 3 }] }] }))).flat() }, T0 + 138 * DAY).parts.cardio;
 ok(jog(75).xp < jog(150).xp && jog(150).xp / jog(75).xp < 1.7, 'cardio: more minutes, smaller steps', [jog(75), jog(150)]);
 
+// step 3: the higher the best XP, the faster the return
+const big = createEngine({ growth: { regainPer: top / 4 } }); ok(Math.abs((big.derive({ ...freshData(E), sessions: again }, T0 + 170 * DAY).parts.biceps.xp - low) / grown([lift(0, 6)]) - 4) < 0.01, 'a high level comes back faster');
+// step 4: stretches, cardio, sets that are too light
+const one_ = (ex, sets, more = {}) => ({ id: 'o' + nth++, start: T0, end: T0, items: [{ ex, scheme: E.getEx(ex).scheme, planned: sets.length, sets, ...more }] }), solo = (...l) => E.derive({ ...freshData(E), sessions: l }, T0);
+const st1 = solo(one_('hamstring-stretch', [{ s: 30 }, { s: 30 }]));
+ok(Object.values(st1.parts).every((m) => m.xp === 0 && m.last === null) && st1.traits.mobility.xp > 0 && st1.player.xp > 0, 'stretches: only Flexibility and the player', st1.player.xp);
+const run30 = solo(one_('running', [{ s: 1800 }])), easy30 = solo(one_('running', [{ s: 1800 }], { hard: false })), walk60 = solo(one_('walking', [{ s: 3600 }]));
+near(run30.parts.cardio.xp, walk60.parts.cardio.xp, '30 hard minutes = 60 easy ones for the cardio level'); ok(run30.parts.cardio.xp > easy30.parts.cardio.xp && run30.player.xp === easy30.player.xp, 'the Easy button counts them once');
+near(run30.results[run30.sessions[0].id].gains.legs, 1.5, 'cardio gives little to the muscles');
+near(E.quality(E.getEx('push-up'), { r: 70 }, 70).muscle, 0.5, '70 possible reps: half the value'); near(E.quality(E.getEx('plank'), { s: 240 }, 240).muscle, 0.5, 'a 4-minute plank: half the value');
+// step 5: player, skills, colors of the big lifts
+const gone = E.derive({ ...freshData(E), sessions: base12 }, T0 + 400 * DAY); ok(gone.parts.biceps.level < gone.parts.biceps.peak && gone.player.xp === E.derive({ ...freshData(E), sessions: base12 }, base12.at(-1).end).player.xp, 'the player level never drops');
+const dose = (n) => E.derive({ ...freshData(E), sessions: Array.from({ length: 52 }, (_, w) => ({ id: 'q' + w, start: T0, end: T0 + w * 7 * DAY, items: [{ ex: 'hamstring-stretch', scheme: 'stretch', planned: n, sets: Array(n).fill({ s: 30 }) }] })) }, T0 + 365 * DAY).traits.mobility;
+ok(dose(10).level === 15 && dose(20).level < 20 && dose(5).level > 9, 'a normal week of a skill: level 15 after a year', [dose(5).level, dose(10).level, dose(20).level]);
+const tier_ = (w, r, sex = 'm') => E.strengthTier('squat', solo({ ...one_('squat', [{ w, r }]), bw: 80 }), { bodyweight: 80 }, sex);
+ok(tier_(226.4, 1).tier === 5 && tier_(226, 1).tier === 4 && tier_(80, 1).tier === 1 && tier_(60, 1).tier === 0 && tier_(181, 1, 'f').tier === 5 && E.strengthTier('bicep-curl', solo(), { bodyweight: 80 }) === null, 'colors of the squat', [tier_(226.4, 1), tier_(80, 1)]);
+// step 6: the weight goes up only when the next one is possible
+const raise = sug([S(0, [['lateral-raise', 'highrep', R(8, 15, 15, 15)]])], 'lateral-raise', 'highrep', 3); ok(raise.weight === 8 && raise.aim.join() === '16,16,16', '8 to 10 kg is too big a jump: more reps', [raise.weight, raise.aim]);
+ok(sug([S(0, [['lateral-raise', 'highrep', R(8, 20, 20, 20)]])], 'lateral-raise', 'highrep', 3).weight === 10, 'at 20 reps the weight goes up');
+const pu = sug([S(0, [['push-up', 'bodyweight', R(null, 15, 15, 15)]])], 'push-up', 'bodyweight', 3); ok(pu.aim.join() === '16,16,16' && E.nextVersion('push-up', D([])) === 'decline-push-up', 'push-ups: one more rep, or the harder version', pu.aim);
+ok(E.nextVersion('negative-pull-up', { profile: { gear: ['bars'] } }) === 'pull-up' && E.nextVersion('pistol-squat', D([])) === null && T_ladders(), 'harder version with the equipment');
+function T_ladders() { return TUNING.ladders.flat().every((id) => E.getEx(id)); }
+// programs
+const prog = (kind, n, sets, extra = {}) => ({ programs: [{ id: 'P', kind, ex: 'bench-press', max: 90, unit: 'kg', start: T0, ...extra }], list: Array.from({ length: n }, (_, i) => { const x = S(i * (kind === 'five31' ? 7 : 2), [['bench-press', kind, sets(i)]]); x.items[0].program = 'P'; return x; }) });
+const day_ = (p, at) => E.suggest('bench-press', { scheme: 'heavy' }, E.derive(D(p.list, { programs: p.programs }), T0 + at * DAY), KG, T0 + at * DAY);
+const jr = [0, 1, 4, 11].map((n) => { const x = day_(prog('smolovjr', n, () => R(60, 6, 6)), n * 2 + 1); return `${x.sets}x${x.fill[0]}@${x.weight}`; });
+ok(jr.join() === '6x6@62.5,7x5@67.5,6x6@65,10x3@82.5', 'Smolov Jr', jr); ok(day_(prog('smolovjr', 12, () => R(60, 6, 6)), 30).kind !== 'program', 'Smolov Jr ends after 12 workouts');
+const five = (n, sets = () => R(60, 5, 5, 5)) => day_(prog('five31', n, sets), n * 7 + 1);
+ok(five(0).weights.join() === '57.5,67.5,77.5' && five(2).weights.join() === '67.5,77.5,85' && five(2).fill.join() === '5,3,1' && five(3).weights.join() === '60,70,77.5', '5/3/1, then heavier after a cycle', [five(0).weights, five(2).weights, five(3).weights]);
+ok(five(3, (i) => R(60, 5, i === 1 ? 2 : 5, 5)).weights.join() !== five(3).weights.join() && day_(prog('five31', 1, () => R(60, 5, 5, 5)), 2).kind !== 'program', '5/3/1: a missed set starts again from the one-rep max, once a week');
+// the week: quests and boss, for every plan
+for (const s of STARTER_SPLITS) for (const gear of [['gym'], ['dumbbells'], []]) {
+  const x = freshData(E); x.plan = [s.id]; x.profile.gear = gear; x.settings.bodyweight = 80; fakeHistory(E, x, 70, T0);
+  const weeksAll = Object.values(x.calendar), st = E.derive(x, T0), what = s.id + ' ' + gear, fought = Object.values(st.results).filter((r) => r.boss), mine = new Set(x.workouts.filter((w) => s.workouts.some((_, i) => splits.find((r) => r.id === s.id).workouts[i] === w.id)).flatMap((w) => w.items.map((i) => i.ex)));
+  ok(weeksAll.length === 11 && weeksAll.every((w) => w.quests.length === 5 && new Set(w.quests.map((q) => q.id)).size === 5 && w.quests.every((q) => q.target > 0 && !/undefined|NaN|\{/.test(q.text))), 'five quests a week ' + what, weeksAll.at(-1).quests);
+  ok(weeksAll.filter((w) => w.boss).length >= 8 && fought.length >= 7, 'a boss almost every week ' + what, [weeksAll.map((w) => w.boss?.type), fought.length]);
+  ok(weeksAll.every((w) => !w.boss || mine.has(w.boss.from || w.boss.ex)), 'a boss of this plan ' + what, weeksAll.map((w) => w.boss?.ex));
+  ok(weeksAll.every((w) => w.quests.every((q) => !q.ex || canDo(E.getEx(q.ex), gear))), 'quests fit the equipment ' + what);
+  ok(!E.prepareWeek(x, st, T0), 'the week is written once ' + what);
+  const offers = x.sessions.filter((y) => y.perk); ok(offers.length > 5 && st.runs.every((r) => r.cards.length < r.length), 'cards ' + what, offers.length);
+}
+{ const x = freshData(E); x.plan = ['r-ppl', 'r-run']; x.settings.bodyweight = 80; fakeHistory(E, x, 28, T0); const st = E.derive(x, T0); let t = T0, seen = new Set(), n = 0;
+  for (let i = 0; i < 120; i++) { t = T0 + i * DAY; E.prepareWeek(x, E.derive(x, t), t); for (const p of E.planned(x, t)) { x.sessions.push({ ...fakeSession(E, x, p, t), id: `c${i}` }); const s2 = E.derive(x, t), o = E.cards(x, s2, t), next = o && E.nextUp(x, t), boss = next && E.bossFor(x, s2, next.workout.id, next.due, t);
+    if (o) { n++; o.forEach((c) => seen.add(c.id)); ok(o.length === 3 && new Set(o.map((c) => c.id)).size === 3 && ['safe', 'work'].every((k) => o.some((c) => c.kind === k)) && o.every((c) => !c.text.includes('{') && (boss ? c.boss !== false : c.boss !== true)), 'three cards that fit', [!!boss, o.map((c) => c.id)]); x.sessions.at(-1).perk = { id: o[i % 3].id, ex: o[i % 3].ex }; } } }
+  ok(n > 25 && ['surge', 'full', 'beat', 'net', 'bet'].every((id) => seen.has(id)), 'every kind of card comes up', [...seen]);
+  const was = x.calendar[weekKey(t)], goal = was.quests.find((q) => q.id === 'plan').target; x.plan = ['r-ppl']; ok(E.prepareWeek(x, E.derive(x, t), t) && x.calendar[weekKey(t)].quests.find((q) => q.id === 'plan').target < goal, 'a new plan changes the quest of the plan'); }
+for (const [id, who] of Object.entries({ 'bench-press': 'bench', squat: 'squat', deadlift: 'deadlift', 'romanian-deadlift': 'deadlift', 'pull-up': 'pull', 'dead-hang': 'pull', 'hanging-leg-raise': 'plateau', 'lat-pulldown': 'pull', dip: 'dip', 'side-plank-hip-dip': 'plateau', 'push-up': 'crab', 'pike-push-up': 'press', 'overhead-press': 'press', 'seated-dumbbell-press': 'press', 'push-press': 'press', 'incline-dumbbell-press': 'bench', 'barbell-row': 'row', rowing: 'row', 'bicep-curl': 'medusa', running: 'skipper', plank: 'plateau', 'hamstring-stretch': 'snooze' })) ok(E.bossOf(id, 'reps').id === who, 'boss of ' + id, E.bossOf(id, 'reps').id);
+ok(all.every((e) => E.bossOf(e.id, 'reps')) && E.bossOf('squat', 'comeback').id === 'couch', 'every exercise has a boss');
+
 // invented training of the Dev tab
 const demo = freshData(E); fakeHistory(E, demo, 56, T0);
 d = E.derive(demo, T0);
@@ -284,13 +352,13 @@ const np = E.nextUp(demo, T0);
 ok(fakeSession(E, demo, np, T0, 'short').items.at(-1).sets.length < fakeSession(E, demo, np, T0).items.at(-1).sets.length, 'short session misses a set');
 
 // tuning changes history; weeks across clock change
-near(createEngine({ xp: { perSet: 20 } }).derive(D(one), T0).muscles.chest.xp, 144, 'tuning recalculates');
+near(createEngine({ xp: { perSet: 20 } }).derive(D(one), T0).muscles.chest.xp, 121.6, 'tuning recalculates');
 ok(createEngine({ exercises: { 'bench-press': { category: 'isolation' } } }).getEx('bench-press').scheme === 'highrep', 'hidden category override');
 ok(weekKey(new Date(2026, 10, 1, 12).getTime()) === '2026-10-26', 'week key', weekKey(new Date(2026, 10, 1, 12).getTime()));
 near(activeDays(0, 10 * DAY, [{ from: 2 * DAY, to: null }]), 2, 'open break');
 
 // empty state and a long simulation
-d = E.derive(D([]), T0); ok(d.player.level === 1 && d.condition === null && d.week.quests.length === 3, 'empty');
+d = E.derive(D([]), T0); ok(d.player.level === 1 && d.condition === null && d.week.quests.length === 0, 'empty');
 let sim = [], bench = 60;
 for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach((id, i) => {
   const W = workouts.find((x) => x.id === id);

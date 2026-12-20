@@ -1,6 +1,6 @@
 // Game engine: pure calculations, no screen code. Everything is derived from the raw log.
 import { EXERCISES } from './exercises.js';
-import { MUSCLES, TRAITS, TUNING, PARTS, BROAD } from './config.js';
+import { MUSCLES, TRAITS, TUNING, PARTS, BROAD, NEEDS_BARS } from './config.js';
 
 export const DAY = 864e5;
 export const LB = 0.45359237;
@@ -55,6 +55,15 @@ function draw(list, n, seed) {
   return out;
 }
 
+// Can this exercise be done with this equipment? gear: list of keys of GEAR.
+export function canDo(e, gear) {
+  if (gear.includes('gym')) return true;
+  if (NEEDS_BARS.includes(e.id) || e.equipment === 'Pull-up Bar') return gear.includes('bars');
+  if (e.equipment === 'Dumbbell') return gear.includes('dumbbells');
+  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball'].includes(e.equipment);
+}
+const gearOf = (data) => data.profile?.gear || ['gym']; // no answer: everything is possible
+
 // Time between two moments, without the breaks the user declared (holiday, injury).
 export function activeDays(from, to, pauses = []) {
   let ms = Math.max(0, to - from);
@@ -86,7 +95,7 @@ export function createEngine(overrides = {}, custom = []) {
       scheme = Object.keys(T.schemes).find((s) => T.schemes[s].fits.includes(raw.type));
     }
     exercises.set(raw.id, {
-      ...raw, category, muscles, parts, scheme,
+      ...raw, category, muscles, parts, scheme, hard: T.growth.hardCardio.list.includes(raw.id),
       xp: cat.xp * (o.xp ?? 1), size: (cat.size ?? cat.xp) * (o.xp ?? 1),
       traits: o.traits || cat.traits,
       stepMult: cat.step || 1, stepKg: o.stepKg, stepLb: o.stepLb,
@@ -134,12 +143,14 @@ export function createEngine(overrides = {}, custom = []) {
   function quality(e, set, ref, bw) {
     const R = T.growth.reps, L = T.strength.load, can = possible(e, set, ref, bw);
     if (e.type === 'cardio') return { muscle: 1, force: 1 };
-    if (e.type === 'hold' || e.type === 'carry') return { muscle: clamp((set.s || 0) / Math.max(T.schemes.hold.min, can * R.holdShare), 0, 1), force: 1 };
+    const light = (n, most) => (n > most ? most / n : 1); // too easy to build much muscle
+    if (e.type === 'hold' || e.type === 'carry') return { muscle: clamp((set.s || 0) / Math.max(T.schemes.hold.min, can * R.holdShare), 0, 1) * light(can, R.mostSec), force: 1 };
     const load = (set.w || 0) + bodyLoad(e, bw), part = e.type === 'weight' && load > 0 && ref > 0 ? load / ref : 1 / (1 + can / 30);
-    return { muscle: clamp((set.r || 0) / Math.max(R.floor, can - R.spare), 0, 1), force: set.r > 0 ? clamp(L.value + (part - L.at) * L.slope, 0, 1) : 0 };
+    return { muscle: clamp((set.r || 0) / Math.max(R.floor, can - R.spare), 0, 1) * light(can, R.most), force: set.r > 0 ? clamp(L.value + (part - L.at) * L.slope, 0, 1) : 0 };
   }
-  // Best recent performance, today included. For weights: the one-rep max, in kg.
-  const reference = (e, history, sets, bw) => Math.max(0, ...(history || []).slice(-T.growth.reps.sessions).map((h) => h.best), ...sets.map((x) => performance(e, x, bw)));
+  // Best recent performance, today included. For weights: the one-rep max, in kg. A lost test corrects it (h.ref).
+  const known = (h) => h.ref ?? h.best;
+  const reference = (e, history, sets, bw) => Math.max(0, ...(history || []).slice(-T.growth.reps.sessions).map(known), ...sets.map((x) => performance(e, x, bw)));
   // XP of some sets of one exercise, before the bonus of the week. muscle: for its main muscle.
   function worth(e, sets, ref, bw) {
     const out = { muscle: 0, force: 0 };
@@ -149,6 +160,13 @@ export function createEngine(overrides = {}, custom = []) {
       out.force += T.xp.perSet * e.xp * q.force * (i < T.strength.fullSets ? 1 : T.strength.extraSet);
     });
     return out;
+  }
+  // Color of a big lift from the one-rep max and the body weight: 0 (grey) to 5 (gold). null if it is not one of the three.
+  function strengthTier(exId, state, settings, sex) {
+    const gold = T.strength.gold[exId]?.[sex === 'f' ? 'f' : 'm'], bw = settings.bodyweight, max = gold && bw ? reference(getEx(exId), state.ex[exId]?.history, [], bw) : 0;
+    if (!gold) return null;
+    const share = bw ? max / bw / gold : 0, tier = T.strength.shares.filter((x) => share >= x - 1e-9).length, next = T.strength.shares[tier];
+    return { max, ratio: bw ? max / bw : 0, share, tier: max ? tier : 0, next: next && bw ? next * gold * bw : null };
   }
   const work = (item) => item.sets.filter((s) => !s.warm);
   const schemeOf = (item, e) => {
@@ -218,16 +236,17 @@ export function createEngine(overrides = {}, custom = []) {
     const start = (list) => Object.fromEntries(Object.keys(list).map((m) => [m, { xp: 0, peak: 0, last: null, window: null }]));
     const muscles = start(MUSCLES), parts = start({ ...PARTS, cardio: 1 }); // muscles: the groups, for the player level and quests. parts: the 21 muscles and cardio, for the levels on screen
     const recent = Object.fromEntries(Object.keys(parts).map((p) => [p, []])); // work of the last days: [time, sets or minutes]
-    const traits = zero(TRAITS);
+    const traits = zero(TRAITS), recentTraits = Object.fromEntries(Object.keys(TRAITS).map((t) => [t, []]));
+    const programs = (data.programs || []).map((p) => ({ ...p, done: 0, lastWeek: null, size: T.programs[p.kind].weeks * T.programs[p.kind].days.length / (T.programs[p.kind].perWeek === 1 ? T.programs[p.kind].weeks : 1) }));
     const ex = {};        // per exercise: xp, records, history
     const unlocked = {};  // skill id -> time
     const goalsDone = {};
     const weeks = {};
     const results = {};
     const runs = [];
-    let bonus = 0, run = null, clock = null, grace = 0;
+    let bonus = 0, worked = 0, run = null, clock = null, grace = 0;
 
-    const playerXp = () => bonus + Object.values(muscles).reduce((a, m) => a + m.xp, 0);
+    const playerXp = () => bonus + worked; // all the work ever done: never drops
     const snapshot = () => ({
       muscles: Object.fromEntries(Object.entries(muscles).map(([k, m]) => [k, level(m.xp, T.curves.muscle)])),
       parts: Object.fromEntries(Object.entries(parts).map(([k, m]) => [k, level(m.xp, T.curves.muscle)])),
@@ -247,23 +266,15 @@ export function createEngine(overrides = {}, custom = []) {
       }
       clock = t;
     }
-    const weakest = () => Object.keys(MUSCLES).reduce((a, b) => (muscles[b].xp < muscles[a].xp ? b : a));
     function weekOf(t) {
-      const key = weekKey(t);
-      if (!weeks[key]) {
-        const weak = weakest();
-        weeks[key] = {
-          key, start: weekStart(t), score: 0, sessions: 0, sets: 0, prs: 0, cardioMin: 0,
-          stretchSets: 0, balanceSets: 0, newExercises: 0, muscleSets: zero(MUSCLES), weak, mainDone: false, planned: 0,
-          quests: draw(T.sideQuests, T.sideQuestsPerWeek, 'quests' + key).map((q) => ({
-            ...q, text: q.text.replace('{muscle}', MUSCLES[weak].name), done: false,
-          })),
-        };
-      }
-      return weeks[key];
+      const key = weekKey(t), kept = data.calendar?.[key];
+      return (weeks[key] ||= {
+        key, start: weekStart(t), score: 0, sessions: 0, sets: 0, prs: 0, improved: 0, cardioMin: 0, plannedSets: 0,
+        stretchSets: 0, balanceSets: 0, newExercises: 0, muscleSets: zero(MUSCLES), partSets: zero(PARTS), mainDone: false, planned: 0,
+        quests: (kept?.quests || []).map((q) => ({ ...q, done: false })), boss: kept?.boss || null, fight: null,
+      });
     }
-    const stat = (w, name) =>
-      name === 'weakest' ? w.muscleSets[w.weak] : name.startsWith('muscle:') ? w.muscleSets[name.slice(7)] || 0 : w[name] || 0;
+    const stat = (w, name) => (name.startsWith('muscle:') ? w.muscleSets[name.slice(7)] : name.startsWith('part:') ? w.partSets[name.slice(5)] : w[name]) || 0;
     const closeRun = (why) => { if (run) { run.end = why; run = null; grace = 0; } };
     const runAlive = (t) => run && activeDays(run.start, t, pauses) <= T.run.maxDays;
 
@@ -272,16 +283,16 @@ export function createEngine(overrides = {}, custom = []) {
       decayTo(s.end);
       if (run && !runAlive(s.end) && s.slot != null) closeRun('lost');
       if (!run && s.slot != null) {
-        run = { n: runs.length + 1, start: s.start, length: s.runLength || 1, sessions: [], perks: [], score: 0, end: null };
+        run = { n: runs.length + 1, start: s.start, length: s.runLength || 1, sessions: [], card: null, cards: [], score: 0, end: null };
         runs.push(run);
       }
       const inRun = run && s.slot != null;
-      const perks = run ? run.perks.map((id) => T.perks.find((p) => p.id === id)).filter(Boolean).map((p) => p.effect) : [];
       const before = snapshot();
       const w = weekOf(s.end);
       const gains = zero(MUSCLES), traitGains = zero(TRAITS), credits = zero(MUSCLES), partGains = zero(parts), partCredits = zero(parts), volume = zero(parts);
       const prs = [], newEx = [];
-      let sets = 0, improved = 0, compared = 0;
+      let sets = 0, improved = 0, compared = 0, loose = 0, fight = null;
+      const beaten = [];
 
       for (const item of s.items) {
         const e = getEx(item.ex);
@@ -292,6 +303,8 @@ export function createEngine(overrides = {}, custom = []) {
         const isNew = rec.sessions === 0;
         let itemXp = 0, best = 0, total = 0, n = 0;
         const ref = reference(e, rec.history, done, s.bw);
+        const stretching = e.category === 'mobility', times = e.type === 'cardio' && (item.hard ?? e.hard) ? T.growth.hardCardio.mult : 1; // hard minutes count double for the cardio level
+        if (item.boss) fight = { ...item.boss, ...bossResult(item) };
 
         for (const set of done) {
           const isCardio = e.type === 'cardio';
@@ -303,28 +316,28 @@ export function createEngine(overrides = {}, custom = []) {
           const order = !isCardio && ++n > T.strength.fullSets ? T.strength.extraSet : 1;
           const q = quality(e, set, ref, s.bw), force = T.xp.perSet * e.xp * q.force * order;
           itemXp += isCardio ? base : force;
-          let general = 1;
-          for (const p of perks) if (p.mult && (p.all || p.scheme === scheme.id || (p.category && p.category === e.category))) general *= p.mult;
           // For the levels of the muscles: the same work, with the research on size (see T.growth).
           const grow = isCardio ? base : T.xp.perSet * e.size * q.muscle;
-          const give = (shares, got, count, group, value) => {
+          const give = (shares, got, count, value) => {
             for (const [m, share] of Object.entries(shares)) {
               if (!(m in got)) continue;
-              let mult = general;
-              for (const p of perks) if (p.mult && p.muscle === group(m)) mult *= p.mult;
-              if (!isCardio && count[m] >= T.xp.softCapSets && !perks.some((p) => p.noSoftCap)) mult *= T.xp.softCapMult;
-              got[m] += value * share * mult;
+              got[m] += value * share * (!isCardio && count[m] >= T.xp.softCapSets ? T.xp.softCapMult : 1);
               count[m] += share;
               if (got === partGains) volume[m] += value * share / T.xp.perSet;
             }
           };
-          give(e.muscles, gains, credits, (m) => m, base);
-          give(e.parts, partGains, partCredits, (m) => PARTS[m].bar, grow);
-          if (e.muscles.cardio) give({ cardio: e.muscles.cardio }, partGains, partCredits, (m) => m, base);
-          for (const [m, share] of Object.entries(e.muscles)) if (muscles[m] && share >= 1) w.muscleSets[m]++;
-          for (const [t, share] of Object.entries(e.traits)) if (t in traits) traitGains[t] += (t === 'strength' && set.r ? force * T.strength.skillRate : base) * share * general;
+          // Player XP: the best of the muscle and strength values. A stretch is work too, but it trains no muscle.
+          if (stretching) loose += base;
+          else {
+            give(e.muscles, gains, credits, isCardio ? base : Math.max(grow, force));
+            give(e.parts, partGains, partCredits, grow);
+            for (const [m, share] of Object.entries(e.muscles)) if (muscles[m] && share >= 1) w.muscleSets[m]++;
+            if (!isCardio) for (const [m, share] of Object.entries(e.parts)) w.partSets[m] += share;
+          }
+          if (e.muscles.cardio) give({ cardio: e.muscles.cardio }, partGains, partCredits, base * times);
+          for (const [t, share] of Object.entries(e.traits)) if (t in traits) traitGains[t] += (t === 'strength' && set.r ? force * T.strength.skillRate : base) * share;
           if (isCardio) w.cardioMin += minutes;
-          if (e.category === 'mobility') w.stretchSets++;
+          if (stretching) w.stretchSets++;
           if ((e.traits.balance || 0) >= 1) w.balanceSets++;
 
           const perf = performance(e, set, s.bw);
@@ -337,7 +350,7 @@ export function createEngine(overrides = {}, custom = []) {
         if (!isNew) {
           compared++;
           const prev = rec.history[rec.history.length - 1];
-          if (best > prev.best * 1.0001 || (best >= prev.best * 0.9999 && total > prev.total)) improved++;
+          if (best > prev.best * 1.0001 || (best >= prev.best * 0.9999 && total > prev.total)) { improved++; beaten.push(e.id); }
           if (best > rec.best * 1.0001) prs.push({ ex: e.id, from: rec.best, to: best });
         } else newEx.push(e.id);
         if (isNew) rec.first = best;
@@ -347,6 +360,13 @@ export function createEngine(overrides = {}, custom = []) {
         rec.xp += itemXp + Math.max(0, gainAfter - gainBefore) * 100 * T.exerciseGainXp;
         rec.sessions++;
         rec.history.push({ t: s.end, id: s.id, scheme: scheme.id, best, total, sets: done });
+        if (item.boss) {
+          rec.notch = clamp((rec.notch || 0) + (fight.win ? T.boss.notch.win : fight.tried ? T.boss.notch.loss : 0), 0, T.boss.notch.most);
+          if (item.boss.type === 'test' && fight.tried) { rec.tested = { t: s.end, best, win: fight.win }; if (!fight.win) for (const h of rec.history) h.ref = Math.min(known(h), best); } // the test was too heavy: the one-rep max was too high
+        }
+        const pr = item.program && programs.find((p) => p.id === item.program);
+        if (pr) programStep(pr, e, rec, done, s);
+        if (inRun && !item.extra) w.plannedSets += Math.min(done.length, item.planned);
       }
 
       // Weekly slowdown, and faster return to a level already reached.
@@ -359,7 +379,13 @@ export function createEngine(overrides = {}, custom = []) {
         let g = partGains[p] * Math.min(C.maxBonus, Math.pow((C.minutes || C.sets) / week, 1 - C.power));
         if (p === 'cardio') g *= C.perMinute / T.xp.perCardioMinute;
         const back = Math.max(0, x.peak - x.xp); // XP lost earlier
-        partGains[p] = g * T.growth.regain <= back ? g * T.growth.regain : g + back * (1 - 1 / T.growth.regain);
+        const fast = Math.max(T.growth.regain, x.peak / T.growth.regainPer);
+        partGains[p] = g * fast <= back ? g * fast : g + back * (1 - 1 / fast);
+      }
+      for (const [t, raw] of Object.entries(traitGains)) if (raw > 0) {
+        const K = T.growth.skills, W = T.growth.weekly;
+        recentTraits[t] = recentTraits[t].filter(([at]) => s.end - at < W.days * DAY); recentTraits[t].push([s.end, raw]);
+        traitGains[t] = raw * K.gives / K.dose[t] * Math.min(W.maxBonus, Math.pow(K.dose[t] / recentTraits[t].reduce((a, [, v]) => a + v, 0), 1 - W.power));
       }
 
       for (const [list, got, count] of [[muscles, gains, credits], [parts, partGains, partCredits]]) for (const [m, g] of Object.entries(got)) {
@@ -374,31 +400,35 @@ export function createEngine(overrides = {}, custom = []) {
         x.window = s.windows?.[m] != null ? hold(m) : T.decay.unplannedDays;
       }
       for (const [t, g] of Object.entries(traitGains)) traits[t] += g;
+      const effort = loose + Object.values(gains).reduce((a, b) => a + b, 0);
+      worked += effort;
 
       let extra = 0;
-      const prMult = perks.reduce((a, p) => a * (p.prMult || 1), 1);
-      extra += prs.length * T.xp.prBonus * prMult;
+      extra += prs.length * T.xp.prBonus;
 
-      w.sessions++; w.sets += sets; w.prs += prs.length; w.newExercises += newEx.length;
+      w.sessions++; w.sets += sets; w.prs += prs.length; w.improved += improved; w.newExercises += newEx.length;
       w.planned = s.runLength || w.planned;
 
-      // run and boss
-      let boss = null, runDone = false, perkChoices = null, runInfo = null;
+      // boss, card of the last workout, run
+      let runDone = false, runInfo = null, card = null;
+      if (fight?.tried) { w.fight = { ...fight, id: s.id }; if (fight.win) extra += T.boss.xp; } else fight = null;
       if (inRun) {
+        if (run.card) {
+          const stretches = s.items.filter((i) => getEx(i.ex)?.category === 'mobility').reduce((a, i) => a + work(i).length, 0), def = T.perks.find((p) => p.id === run.card.id);
+          const minutes = s.items.filter((i) => getEx(i.ex)?.type === 'cardio').flatMap(work).reduce((a, x) => a + (x.s || 0) / 60, 0), plan_ = s.items.filter((i) => !i.extra);
+          const won = def && {
+            surge: () => sets * 2 >= plan_.reduce((a, i) => a + i.planned, 0), cooldown: () => stretches >= def.sets, battery: () => true, net: () => fight && !fight.win,
+            full: () => plan_.every((i) => work(i).length >= i.planned), ontime: () => s.due === dayKey(s.end), turbine: () => minutes >= def.minutes - 1e-6,
+            beat: () => beaten.includes(run.card.ex), records: () => prs.length > 0, bet: () => !!fight?.win,
+          }[run.card.id]();
+          if (def) { card = { ...run.card, won: !!won, xp: won ? def.xp : 0 }; run.cards.push(card); extra += card.xp; }
+          run.card = null;
+        }
         run.sessions.push(s.id);
         const index = run.sessions.length;
-        const isBoss = run.length > 1 && index === run.length;
-        if (isBoss) {
-          const complete = s.items.filter((i) => !i.extra).every((i) => work(i).length >= i.planned);
-          boss = { name: bossName(run.n), win: complete && (compared === 0 || improved > 0), complete, improved };
-          run.boss = boss;
-          if (boss.win) extra += T.run.bossXp;
-        }
+        if (fight) run.boss = fight;
         if (index >= run.length) { runDone = true; extra += T.run.completeXp; }
-        else {
-          perkChoices = draw(T.perks.filter((p) => !run.perks.includes(p.id)), T.run.choices, 'perk' + s.id);
-          if (s.perk && T.perks.some((p) => p.id === s.perk) && !run.perks.includes(s.perk)) run.perks.push(s.perk);
-        }
+        else if (s.perk?.id) { run.card = s.perk; if (s.perk.id === 'battery') grace = T.perks.find((p) => p.id === 'battery').days; }
         runInfo = { n: run.n, index, length: run.length };
       }
 
@@ -425,11 +455,10 @@ export function createEngine(overrides = {}, custom = []) {
       for (const sk of Object.values(T.skills).flat()) {
         if (!unlocked[sk.id] && skillProgress(sk, { ex, snap: after }) >= 1) { unlocked[sk.id] = s.end; skills.push(sk); }
       }
-      const score = Math.round(Object.values(gains).reduce((a, b) => a + b, 0) + extra);
+      const score = Math.round(effort + extra);
       w.score += score;
       if (inRun) run.score += score;
-      results[s.id] = { gains, partGains, traitGains, before, after, prs, newEx, quests, goals, skills, boss, run: runInfo, runDone, perkChoices, score, sets, improved, compared };
-      grace = run ? run.perks.reduce((a, id) => a + (T.perks.find((p) => p.id === id)?.effect.graceDays || 0), 0) : 0;
+      results[s.id] = { gains, partGains, traitGains, before, after, prs, newEx, quests, goals, skills, boss: fight, card, run: runInfo, runDone, score, sets, improved, compared, beaten };
       if (runDone) closeRun('done');
     }
 
@@ -456,13 +485,12 @@ export function createEngine(overrides = {}, custom = []) {
       me: data.profile || {},
       muscles: status, parts: partStatus, traits: snap.traits, player: { ...snap.player, rank: rank(snap.player.level) },
       condition: conds.length ? conds.reduce((a, b) => a + b, 0) / conds.length : null,
-      ex, unlocked, goalsDone, weeks, week: current, results, runs, run, streak, sessions,
+      ex, unlocked, goalsDone, weeks, week: current, results, runs, run, streak, sessions, programs,
       stat: (name) => stat(current, name),
       paused: pauses.some((p) => p.from <= now && (p.to == null || p.to > now)),
     };
   }
 
-  const bossName = (n) => T.run.bosses[(n - 1) % T.run.bosses.length];
   const goalValue = (set, kind) => (kind === 'w' ? (set.r > 0 || set.s > 0 ? set.w || 0 : 0) : set[kind] || 0);
 
   function skillProgress(sk, { ex, snap }) {
@@ -496,7 +524,7 @@ export function createEngine(overrides = {}, custom = []) {
   function suggest(exId, item, state, settings, now = Date.now()) {
     const out = plan(exId, item, state, settings, now);
     // After a switch between kg and lb, 67.5 kg would read 148.81 lb: use the nearest real weight.
-    if (out.weight) {
+    if (out.weight && !out.program) {
       const u = unitKg(settings.unit), shown = out.weight / u;
       if (Math.abs(shown * 4 - Math.round(shown * 4)) > 0.01) {
         const grid = step(out.e, 'any', settings);
@@ -517,8 +545,9 @@ export function createEngine(overrides = {}, custom = []) {
     out.why = 'Starting guess. Change it if it feels too light or too heavy.';
   }
   function plan(exId, item, state, settings, now) {
-    const e = getEx(exId);
-    const scheme = schemeOf(item, e);
+    const e = getEx(exId), now_ = state.programs?.find((p) => p.ex === exId && !p.end && p.done < (T.programs[p.kind].perWeek === 1 ? Infinity : p.size) && !(T.programs[p.kind].perWeek === 1 && p.lastWeek === weekKey(now)));
+    if (now_) return programDay(now_, e, settings);
+    const scheme = T.schemes[item.scheme]?.program ? schemeOf({}, e) : schemeOf(item, e);
     const nSets = item.sets || scheme.sets;
     const u = unitKg(settings.unit);
     const inc = step(e, scheme.id, settings) * u;
@@ -532,13 +561,13 @@ export function createEngine(overrides = {}, custom = []) {
 
     const lastAny = history[history.length - 1];
     const same = history.filter((h) => h.scheme === scheme.id);
-    const last = same[same.length - 1];
+    const last = T.schemes[lastAny.scheme]?.program ? null : same[same.length - 1]; // after a program, the weight starts again from the one-rep max
     const away = activeDays(lastAny.t, now) >= T.progression.layoffDays;
 
     if (!last) {
       if (e.type !== 'weight') { out.why = 'New scheme for this exercise.'; return out; }
       const bw = bodyLoad(e, settings.bodyweight);
-      const best = Math.max(...history.slice(-5).map((h) => h.best));
+      const best = Math.max(...history.slice(-5).map(known));
       const target = best / (1 + (scheme.min + (scheme.max - scheme.min) / 2 + T.progression.repsInReserve) / 30) - bw;
       out.weight = down(target * (away ? T.progression.layoffTo : 1));
       out.why = 'Estimated from your other sets.';
@@ -547,15 +576,17 @@ export function createEngine(overrides = {}, custom = []) {
     }
 
     // Work weight: the one used for most sets (the heaviest if tied).
+    const normal = (h) => { const l = h.sets.filter((x) => !x.boss); return l.length ? l : h.sets; }; // without the attempts against a boss
     const workWeight = (h) => {
       const count = new Map();
-      for (const s of h.sets) count.set(s.w ?? null, (count.get(s.w ?? null) || 0) + 1);
+      for (const s of normal(h)) count.set(s.w ?? null, (count.get(s.w ?? null) || 0) + 1);
       return [...count].sort((a, b) => b[1] - a[1] || (b[0] || 0) - (a[0] || 0))[0][0];
     };
     const W = loaded ? workWeight(last) : null;
-    const at = last.sets.filter((s) => !loaded || (s.w ?? null) === W).map((s) => amount(s, scheme.unit));
-    const reached = at.length >= nSets && at.slice(0, nSets).every((v) => v >= scheme.max);
-    const missed = (h) => { const ww = loaded ? workWeight(h) : null; return h.sets.some((s) => (!loaded || (s.w ?? null) === ww) && amount(s, scheme.unit) < scheme.min); };
+    const at = normal(last).filter((s) => !loaded || (s.w ?? null) === W).map((s) => amount(s, scheme.unit));
+    const need = Math.max(1, nSets - last.sets.filter((s) => s.boss).length);
+    const reached = at.length >= need && at.slice(0, need).every((v) => v >= scheme.max);
+    const missed = (h) => { const ww = loaded ? workWeight(h) : null; return normal(h).some((s) => (!loaded || (s.w ?? null) === ww) && amount(s, scheme.unit) < scheme.min); };
     const recent = same.slice(-T.progression.missesBeforeDrop);
     const stuck = recent.length >= T.progression.missesBeforeDrop && recent.every((h) => missed(h) && (!loaded || workWeight(h) === W));
     const lighter = (f) => (e.type === 'assist' ? W + inc : down(W * f));
@@ -567,20 +598,24 @@ export function createEngine(overrides = {}, custom = []) {
       out.kind = 'down';
       return out;
     }
+    const padded = Array.from({ length: nSets }, (_, i) => at[i] ?? at[at.length - 1]), more = (plus, why, top = Infinity) => {
+      out.fill = padded.map((v) => Math.round(v)); out.aim = out.fill.map((v) => Math.min(Math.max(v, top), v + plus)); out.why = why; out.more = true;
+    };
     if (reached) {
       out.kind = 'up';
-      if (loaded && W != null) {
-        if (e.type === 'assist') {
-          out.weight = Math.max(0, W - inc);
-          out.why = W > 0 ? 'Top of the range reached: less help today.' : 'You no longer need help: try the full version.';
-        } else {
-          out.weight = W + inc;
-          out.why = 'Top of the range reached: weight goes up.';
-        }
-      } else {
-        out.fill = Array(nSets).fill(scheme.max);
-        out.why = 'Top of the range reached: try a harder variation.';
-      }
+      if (e.type === 'weight' && scheme.unit === 'reps') {
+        const load = bodyLoad(e, settings.bodyweight), can = (w) => Math.floor(30 * (known(last) / (w + load) - 1) + 1e-6);
+        if (can(W + inc) < scheme.min && Math.min(...at) < T.progression.moreReps) { more(1, 'The next weight is a big jump: one more rep first.'); out.kind = 'same'; return out; }
+        out.weight = W + inc;
+        while (can(out.weight + inc) >= scheme.max) out.weight += inc;
+        out.why = 'Top of the range reached: weight goes up.';
+      } else if (e.type === 'assist') {
+        out.weight = Math.max(0, W - inc); out.next = W > 0 ? null : harder(exId);
+        out.why = W > 0 ? 'Top of the range reached: less help today.' : 'You no longer need help: try the full version.';
+      } else if (loaded) { out.weight = W + inc; out.why = 'Top of the range reached: weight goes up.'; }
+      else if (scheme.unit === 'reps') { out.next = harder(exId); more(1, out.next ? 'Top of the range reached: add a rep, or try a harder version.' : 'Top of the range reached: keep adding reps.'); }
+      else if (scheme.unit === 'sec' && e.category !== 'mobility') more(scheme.add, 'Top of the range reached: hold a little longer.', T.growth.reps.mostSec);
+      else { more(0, scheme.unit === 'min' ? 'Top of the range reached: same time, a little faster.' : 'Top of the range reached: keep it.'); out.aim = null; }
       return out;
     }
     if (stuck) {
@@ -590,7 +625,7 @@ export function createEngine(overrides = {}, custom = []) {
       return out;
     }
     // Mixed weights, or no set in the range: the one-rep max gives the weight.
-    if (e.type === 'weight' && scheme.unit === 'reps' && W != null && (at.length * 2 <= last.sets.length || Math.max(...at) < scheme.min)) {
+    if (e.type === 'weight' && scheme.unit === 'reps' && W != null && (at.length * 2 <= normal(last).length || Math.max(...at) < scheme.min)) {
       const bw = settings.bodyweight, max = reference(e, history, [], bw);
       const w = Math.max(e.equipment === 'Barbell' ? Math.min(W, T.start.bar[settings.unit] * u) : 0, down(max / (1 + ((scheme.min + scheme.max) / 2 + T.progression.repsInReserve) / 30) - bodyLoad(e, bw)));
       out.weight = w;
@@ -606,6 +641,186 @@ export function createEngine(overrides = {}, custom = []) {
     out.why = scheme.unit === 'reps' ? 'Same weight: add a rep where you can.' : 'Go a little longer than last time.';
     if (!loaded && scheme.unit === 'reps') out.why = 'Add a rep where you can.';
     return out;
+  }
+
+  // The next harder version of a body weight exercise, easiest first.
+  const harder = (id) => { const l = T.ladders.find((x) => x.includes(id)); return l ? l.slice(l.indexOf(id) + 1) : null; };
+  const nextVersion = (id, data) => harder(id)?.find((x) => getEx(x) && canDo(getEx(x), gearOf(data))) || null;
+
+  // ---------- programs ----------
+  // { id, kind, ex, max: training max in kg, start, end }. Everything else is counted again from the workouts.
+  const extraWeight = (p, e, unit) => T.programs[p.kind].add[unit][e.category === 'power_lower' ? 'lower' : 'upper'] * unitKg(unit);
+  function programDay(p, e, settings) {
+    const P = T.programs[p.kind], u = unitKg(settings.unit), grid = step(e, 'any', settings) * u, round = (kg) => Math.max(grid, Math.round(kg / grid) * grid);
+    const cycle = P.perWeek === 1, week_ = cycle ? p.done % P.weeks : Math.floor(p.done / P.days.length), day = cycle ? 0 : p.done % P.days.length;
+    const rows = cycle ? P.days[week_] : Array(P.days[day][0]).fill(P.days[day].slice(1)), weights = rows.map(([, share]) => round(p.max * share + (cycle ? 0 : week_ * extraWeight(p, e, settings.unit))));
+    const reps = rows.map(([r]) => r);
+    return { e, scheme: { id: p.kind, ...T.schemes[p.kind] }, sets: rows.length, min: Math.min(...reps), max: Math.max(...reps), unit: 'reps', weight: Math.max(...weights), weights, fill: reps, aim: null, open: cycle, kind: 'program', program: p.id,
+      why: cycle ? `${P.weeks}-week cycle ${Math.floor(p.done / P.weeks) + 1}, week ${week_ + 1}. Last set: as many clean reps as you can.` : `Week ${week_ + 1} of ${P.weeks}, day ${day + 1} of ${P.days.length}.` };
+  }
+  // After a workout of a program: count it. At the end of a 5/3/1 cycle the weights go up, or start again from the new one-rep max after a missed set.
+  function programStep(p, e, rec, done, s) {
+    const P = T.programs[p.kind], cycle = P.perWeek === 1;
+    if (cycle) {
+      const reps = P.days[p.done % P.weeks].map(([r]) => r);
+      p.missed ||= done.length < reps.length || done.slice(0, reps.length).some((x, i) => x.r < reps[i]);
+      if ((p.done + 1) % P.weeks === 0) { p.max = p.missed ? P.of * reference(e, rec.history, [], s.bw) : p.max + extraWeight(p, e, p.unit || 'kg'); p.missed = false; }
+    }
+    p.done++; p.lastWeek = weekKey(s.end);
+  }
+  // What to know before a program starts: the training max, and the reasons to wait.
+  function programInfo(kind, exId, data, state, now = Date.now()) {
+    const P = T.programs[kind], e = getEx(exId), hist = state.ex[exId]?.history || [], max = reference(e, hist, [], data.settings.bodyweight), bw = data.settings.bodyweight, need = P.least?.[exId]?.[data.profile?.sex === 'f' ? 'f' : 'm'], notes = [];
+    if (need && bw && max < need * bw) notes.push('weak');
+    if (P.least && data.profile?.experience !== 'hacker' && !(state.sessions[0] && now - state.sessions[0].end > 365 * DAY)) notes.push('young');
+    return { max, training: P.of * max, notes, days: week(data, now).flat().filter((p) => p.workout.items.some((i) => i.ex === exId)).length, need: need && bw ? need * bw : null };
+  }
+
+  // ---------- bosses ----------
+  const bossOf = (exId, type) => { const e = getEx(exId); return T.bosses.find((b) => (b.type ? b.type === type : b.category ? b.category === e.category : b.ids ? new RegExp(b.ids).test(exId) : b.main ? e.main.includes(b.main) : b.group ? e.muscles[b.group] >= 1 && !e.main.some((p) => PARTS[p]?.bar !== b.group) : true)); };
+  // Did the sets of this item reach the goal of the boss? Attempts are marked { boss: true }, except for a volume or cardio boss.
+  function bossResult(item) {
+    const g = item.boss, e = getEx(item.ex), sets = work(item), light = (x) => g.w == null || (e.type === 'assist' ? (x.w || 0) <= g.w + 0.01 : (x.w || 0) >= g.w - 0.01);
+    if (g.total) { const l = sets.filter(light).slice(0, g.sets), sum = l.reduce((a, x) => a + (x.r || 0), 0); return { win: sum >= g.total, tried: l.length > 0, got: sum }; }
+    const l = sets.filter((x) => x.boss || e.type === 'cardio');
+    return { win: l.some((x) => light(x) && (g.r ? x.r >= g.r : x.s >= g.s - 0.5)), tried: l.length > 0, got: Math.max(0, ...l.map((x) => (g.r ? x.r : x.s) || 0)) };
+  }
+  // The weight and reps of the last session, for the most frequent weight.
+  function lastWork(hist) {
+    const h = [...hist].reverse().find((x) => !T.schemes[x.scheme]?.program) || hist.at(-1), l = h.sets.filter((x) => !x.boss), sets = l.length ? l : h.sets, n = new Map();
+    for (const x of sets) n.set(x.w ?? null, (n.get(x.w ?? null) || 0) + 1);
+    const w = [...n].sort((a, b) => b[1] - a[1] || (b[0] || 0) - (a[0] || 0))[0][0];
+    return { h, w, sets: sets.filter((x) => (x.w ?? null) === w) };
+  }
+  // The exact goal today, from the last workouts. null if it cannot be set.
+  function bossGoal(boss, data, state, now = Date.now()) {
+    const B = T.boss, S = data.settings, { ex: id, type } = boss, e = getEx(id), x = state.ex[id], lv = (type === 'harder' ? state.ex[boss.from] : x)?.notch || 0, hist = x?.history || [], who = bossOf(id, type);
+    if (!e || !who) return null;
+    const out = { id: who.id, name: who.name, type, ex: id }, u = unitKg(S.unit), grid = step(e, 'any', S) * u, weighted = ['weight', 'assist', 'carry'].includes(e.type);
+    if (type === 'harder') return { ...out, ...(e.type === 'weight' ? { w: grid } : {}), r: B.harderReps + lv };
+    if (!hist.length) return null;
+    const { h, w, sets } = lastWork(hist), scheme = schemeOf({ scheme: h.scheme }, e), W = weighted ? w : undefined, top = Math.max(...sets.map((s) => s.r || 0)), sec = Math.max(...sets.map((s) => s.s || 0));
+    if (type === 'test') {
+      const est = reference(e, hist, [], S.bodyweight), max = Math.floor(((est * (1 + B.testStep * lv)) / (1 + B.testReps / 30) - bodyLoad(e, S.bodyweight)) / grid + 1e-6) * grid;
+      return max > 0 ? { ...out, w: max, r: B.testReps } : null;
+    }
+    if (type === 'volume') return { ...out, w: W, sets: sets.length + 1, total: Math.ceil(sets.reduce((a, s) => a + (s.r || 0), 0) * (sets.length + 1) / sets.length * (B.volume + B.volumeStep * lv)) };
+    if (type === 'endurance') return { ...out, w: W, s: e.type === 'cardio' ? Math.ceil(sec / 60 * (B.long + B.longStep * lv)) * 60 : Math.ceil(sec * (B.long + B.longStep * lv) / 5) * 5 };
+    if (type === 'comeback') {
+      const g = suggest(id, { scheme: h.scheme }, state, S, now);
+      return scheme.unit === 'reps' ? { ...out, w: weighted ? g.weight : undefined, r: Math.round((scheme.min + scheme.max) / 2) } : { ...out, w: W, s: Math.ceil(sec * 0.8 / 5) * 5 };
+    }
+    return scheme.unit === 'reps' ? { ...out, w: W, r: top + (type === 'revanche' ? 0 : 1 + Math.round(lv / 2)) } : { ...out, w: W, s: Math.ceil(sec * (type === 'revanche' ? 1 : B.long) / 5) * 5 };
+  }
+  // One boss for the workouts left this week: [type, exercise, place]. Never something the user does not train.
+  function chooseBoss(data, state, now) {
+    const B = T.boss, left = week(data, now).flat().filter((p) => !p.session && p.due >= dayKey(now)), plan_ = week(data, now).flat(), inPlan = new Set(plan_.flatMap((p) => p.workout.items.map((i) => i.ex)));
+    const old = Object.entries(data.calendar || {}).filter(([k]) => k < weekKey(now)).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, c]) => c.boss).filter(Boolean), pool = [];
+    const add_ = (p, type, ex, more = {}) => {
+      const weight = B.weights[type] * (B.classics.includes(more.from || ex) ? B.classic : 1) * (old[0]?.ex === ex ? 0.2 : old[1]?.ex === ex ? 0.5 : 1) * (old[0]?.type === type ? 0.5 : 1), b = { ex, type, ...more, due: p.due, workout: p.workout.id };
+      if (bossGoal(b, data, state, now)) pool.push([weight, b]);
+    };
+    const stretchOnly = plan_.every((p) => kind(p.workout) === 'stretch'), where = new Map();
+    for (const p of left) for (const i of p.workout.items) where.set(i.ex, [p, i]); // the last workout of the week with it
+    for (const [id, [p, i]] of where) {
+      const e = getEx(id), x = state.ex[id], hist = x?.history || [];
+      if (!e || !hist.length || (e.category === 'mobility' && !stretchOnly) || state.programs.some((q) => q.ex === id && !q.end && q.done < q.size)) continue;
+      const g = suggest(id, i, state, data.settings, now), last = lastWork(hist), top = Math.max(...last.sets.map((s) => s.r || 0)), up = hist.filter((h, n) => n && h.best > Math.max(...hist.slice(0, n).map((y) => y.best)) * 1.0001).at(-1) || hist[0];
+      if (g.kind === 'down') { add_(p, 'comeback', id); continue; }
+      if (['hold', 'carry', 'cardio'].includes(e.type)) { add_(p, 'endurance', id); continue; }
+      if (hist.length >= 2 && e.type === 'weight' && /^power/.test(e.category) && !(x.tested && activeDays(x.tested.t, now) < B.testEvery)) {
+        const goal = bossGoal({ ex: id, type: 'test' }, data, state, now), done = Math.max(0, ...hist.flatMap((h) => h.sets).filter((s) => s.r >= B.testReps).map((s) => s.w || 0));
+        if (goal && goal.w > done + 0.01) add_(p, 'test', id);
+      }
+      const next = e.type === 'body' && top >= B.harderAt && nextVersion(id, data);
+      if (next) add_(p, 'harder', next, { from: id });
+      else if (hist.length >= 3 && now - up.t > B.stale * DAY) add_(p, 'volume', id);
+      else add_(p, 'reps', id);
+    }
+    for (const id of B.classics) { // done before, then forgotten for weeks, while its muscles are still trained
+      const e = getEx(id), hist = state.ex[id]?.history || [], host = left.filter((p) => p.workout.items.some((i) => getEx(i.ex)?.main.some((m) => e.main.includes(m)))).at(-1);
+      if (inPlan.has(id) || hist.length < 2 || !host || !canDo(e, gearOf(data)) || activeDays(hist.at(-1).t, now) < B.away) continue;
+      add_(host, 'revanche', id);
+    }
+    if (!pool.length) return null;
+    let at = seeded('boss' + weekKey(now))() * pool.reduce((a, [w]) => a + w, 0);
+    return (pool.find(([w]) => (at -= w) <= 0) || pool.at(-1))[1];
+  }
+  // The boss of this workout, with its goal. due: day it is planned for. If the day was missed, the next workout with the exercise takes it.
+  function bossFor(data, state, workoutId, due, now = Date.now()) {
+    const b = state.week.boss;
+    if (!b || state.week.fight || !due) return null;
+    const ok = workoutId === b.workout && due === b.due || (b.due < dayKey(now) || !week(data, now).flat().some((p) => p.due === b.due && !p.session)) && weekKey(now) === weekKey(new Date(`${due}T12:00`)) && data.workouts.find((w) => w.id === workoutId)?.items.some((i) => i.ex === (b.from || b.ex));
+    return ok ? bossGoal(b, data, state, now) : null;
+  }
+  // Puts the boss in the sets of a workout. blank: what every new set needs. warm: adds two lighter sets first.
+  function addBoss(items, goal, blank = {}, warm = null) {
+    const set = (more) => JSON.parse(JSON.stringify({ ...blank, w: goal.w, ...more })), e = getEx(goal.ex);
+    let it = items.find((i) => i.ex === goal.ex);
+    if (!it) items.unshift(it = { ex: goal.ex, scheme: e.scheme, planned: 1, extra: true, sets: [] });
+    it.boss = goal;
+    if (goal.total) it.sets = Array.from({ length: goal.sets }, (_, i) => set({ r: Math.floor(goal.total / goal.sets) + (i < goal.total % goal.sets ? 1 : 0) }));
+    else if (e.type === 'cardio') it.sets[0] = { ...(it.sets[0] || blank), s: goal.s };
+    else it.sets.splice(0, 1, set({ ...(goal.r ? { r: goal.r } : { s: goal.s }), boss: true }));
+    if (warm && e.type === 'weight' && e.equipment !== 'Bodyweight' && goal.w > 0) {
+      const grid = step(e, 'any', warm) * unitKg(warm.unit), least_ = e.equipment === 'Barbell' ? T.start.bar[warm.unit] * unitKg(warm.unit) : grid;
+      it.sets.unshift(...[[0.5, 8], [0.75, 4]].map(([share, r]) => ({ ...blank, w: Math.min(goal.w, Math.max(least_, Math.round(goal.w * share / grid) * grid)), r, warm: true })));
+    }
+    return it;
+  }
+
+  // ---------- the week: side quests and boss, written once ----------
+  // Returns true when data.calendar changed. Call it when the app opens and when the plan changes.
+  function prepareWeek(data, state, now = Date.now()) {
+    const key = weekKey(now), plan_ = week(data, now).flat(), had = data.calendar?.[key];
+    const sig = JSON.stringify([plan_.map((p) => [p.due, p.split.id, p.workout.id, p.workout.items.map((i) => [i.ex, i.sets, i.scheme])]), gearOf(data)]);
+    if (had?.sig === sig || (!plan_.length && !had)) return false;
+    const fought = state.week.fight, keep = had?.boss && (fought || plan_.some((p) => p.due === had.boss.due && p.workout.id === had.boss.workout && (had.boss.type === 'revanche' || p.workout.items.some((i) => i.ex === (had.boss.from || had.boss.ex)))));
+    const quests = weekQuests(data, state, now, plan_), done = new Set(state.week.quests.filter((q) => q.done).map((q) => q.id));
+    (data.calendar ||= {})[key] = {
+      sig, boss: plan_.length ? (keep ? had.boss : chooseBoss(data, state, now)) : null,
+      quests: !had ? quests : plan_.length ? quests.map((q) => { const was = had.quests.find((x) => x.id === q.id); return was && (done.has(q.id) || q.id !== 'plan') ? was : q; }) : had.quests.filter((q) => done.has(q.id)),
+    };
+    return true;
+  }
+  const setsOf = (i) => i.sets || schemeOf(i, getEx(i.ex)).sets;
+  function weekQuests(data, state, now, plan_) {
+    const Q = T.quests, rnd = seeded('quests' + weekKey(now)), gear = gearOf(data), any = (l) => l[Math.floor(rnd() * l.length)], s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const left = plan_.filter((p) => !p.session && p.due >= dayKey(now)), items = plan_.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)), toDo = left.flatMap((p) => p.workout.items).filter((i) => getEx(i.ex)).reduce((a, i) => a + setsOf(i), 0);
+    const total = toDo + state.week.plannedSets, past = [1, 2, 3].map((i) => state.weeks[weekKey(shiftWeek(now, -i))]).filter((w) => w?.sessions), mean = (f) => (past.length ? past.reduce((a, w) => a + f(w), 0) / past.length : 0);
+    const out = [], target = Math.max(1, Math.round(total * Q.plan.share));
+    if (total) out.push({ id: 'plan', text: `Your plan: finish ${target} of your ${total} planned sets`, stat: 'plannedSets', target, xp: Q.plan.xp });
+    const knownEx = new Set(items.map((i) => i.ex).filter((id) => state.ex[id])).size;
+    if (knownEx) { const n = clamp(Math.round(mean((w) => w.improved)) || Q.progress.first, 1, Math.min(Q.progress.most, knownEx)); out.push({ id: 'progress', text: `Progress: beat your last result on ${s(n, 'exercise')}`, stat: 'improved', target: n, xp: Q.progress.xp }); }
+    else if (items.length) { const n = Math.min(Q.progress.most, new Set(items.map((i) => i.ex)).size); out.push({ id: 'progress', text: `First steps: record ${s(n, 'exercise')}`, stat: 'newExercises', target: n, xp: Q.progress.xp }); }
+    // A bit more: the muscles with the fewest planned sets, among those the equipment can train.
+    const planned_ = zero(PARTS);
+    for (const i of items) if (!T.categories[getEx(i.ex).category].cardio && getEx(i.ex).category !== 'mobility') for (const [p, share] of Object.entries(getEx(i.ex).parts)) planned_[p] += setsOf(i) * share;
+    const skip = new Set(['mobility', 'conditioning', 'cardio', 'balance']), can = (p) => [...exercises.values()].filter((e) => !e.custom && e.main.includes(p) && !skip.has(e.category) && canDo(e, gear));
+    const weak = Object.keys(PARTS).filter((p) => can(p).length).sort((a, b) => planned_[a] - planned_[b]).slice(0, 4), part = any(weak);
+    if (part) { const e = any(can(part).slice(0, 3)), n = Math.round(planned_[part]) + Q.muscle.more; out.push({ id: 'muscle', text: `A bit more: ${s(n, 'set')} for your ${PARTS[part].name.toLowerCase()}, like ${e.name}`, stat: 'part:' + part, target: n, xp: Q.muscle.xp, ex: e.id }); }
+    const minutes = items.filter((i) => getEx(i.ex).type === 'cardio').reduce((a, i) => a + setsOf(i) * schemeOf(i, getEx(i.ex)).min, 0), min_ = Math.max(Q.cardio.least, Math.round((Math.max(minutes, mean((w) => w.cardioMin)) + (minutes || mean((w) => w.cardioMin) ? Q.cardio.more : 0)) / 5) * 5);
+    out.push({ id: 'cardio', text: `A bit more: ${min_} minutes of cardio${minutes ? '' : ', walking counts'}`, stat: 'cardioMin', target: min_, xp: Q.cardio.xp });
+    const worked_ = Object.keys(PARTS).sort((a, b) => planned_[b] - planned_[a]).slice(0, 5), stretches = [...exercises.values()].filter((e) => e.category === 'mobility' && !e.custom && canDo(e, gear)), fit = stretches.filter((e) => e.main.some((p) => worked_.includes(p))), like = any(fit.length ? fit : stretches);
+    const have = items.filter((i) => getEx(i.ex).category === 'mobility').reduce((a, i) => a + setsOf(i), 0), n = have ? have + Q.stretch.more : Q.stretch.least;
+    out.push({ id: 'stretch', text: `A bit more: ${s(n, 'stretching set')}, like ${like.name}`, stat: 'stretchSets', target: n, xp: Q.stretch.xp, ex: like.id });
+    return out;
+  }
+
+  // ---------- cards ----------
+  // The 3 cards offered after the last workout of the run, for the next one. null when there is nothing to choose.
+  function cards(data, state, now = Date.now()) {
+    const r = state.run, s = state.sessions.at(-1), next = r && r.sessions.at(-1) === s?.id && r.sessions.length < r.length && !s.perk?.id ? nextUp(data, now) : null;
+    if (!next) return null;
+    const items = next.workout.items.filter((i) => getEx(i.ex)), boss = !!bossFor(data, state, next.workout.id, next.due, now), type = (f) => items.some((i) => f(getEx(i.ex)));
+    // About to drop, and not trained next time.
+    const low = Object.entries(state.parts).some(([id, m]) => m.xp > 0 && m.daysLeft != null && m.daysLeft > 0 && m.daysLeft < 2 && !type((e) => (id === 'cardio' ? e.muscles.cardio : e.parts[id]) >= least(id))), recentPr = state.sessions.slice(-4).some((x) => state.results[x.id].prs.length);
+    // The exercise closest to improving: the one that improved most often lately, and is not being rebuilt.
+    const beat = items.map((i) => { const h = state.ex[i.ex]?.history.slice(-5) || [], e = getEx(i.ex); return h.length && e.category !== 'mobility' && suggest(i.ex, i, state, data.settings, now).kind !== 'down' ? [h.filter((x, n) => n && (x.best > h[n - 1].best * 1.0001 || (x.best >= h[n - 1].best * 0.9999 && x.total > h[n - 1].total))).length / Math.max(1, h.length - 1), e] : null; }).filter(Boolean).sort((a, b) => b[0] - a[0])[0]?.[1];
+    const fits = { cooldown: !type((e) => e.category === 'mobility'), turbine: !type((e) => e.type === 'cardio'), ontime: next.due >= dayKey(now), battery: low, beat: !!beat, records: recentPr };
+    const pool = T.perks.filter((p) => (p.boss == null || p.boss === boss) && (fits[p.id] ?? true)).map((p) => (p.id !== 'beat' ? p : { ...p, ex: beat.id, name: p.names[PARTS[beat.main[0]]?.bar] || p.name, text: p.text.replace('{exercise}', beat.name) }));
+    const out = ['safe', 'work', 'hard'].flatMap((k) => draw(pool.filter((p) => p.kind === k), 1, 'card' + k + s.id));
+    return [...out, ...draw(pool.filter((p) => !out.includes(p)), T.run.choices - out.length, 'card' + s.id)];
   }
 
   // ---------- during a workout ----------
@@ -644,5 +859,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, skillProgress, schemeOf, amount, bossName, goalValue, unitKg };
+  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, skillProgress, schemeOf, amount, goalValue, unitKg,
+    strengthTier, nextVersion, programInfo, bossOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

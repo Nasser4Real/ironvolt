@@ -1,6 +1,7 @@
 // Saves everything on the phone (IndexedDB) and handles backup files.
-import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, NEEDS_BARS, INSTEAD, EASIER } from './config.js';
-import { dayKey, spread } from './engine.js';
+import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, INSTEAD, EASIER } from './config.js';
+import { dayKey, spread, canDo } from './engine.js';
+export { canDo };
 
 const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
 export const DATA_VERSION = 3;
@@ -21,7 +22,8 @@ export function freshData(engine) {
     })),
     routines: STARTER_SPLITS.map(starterSplit), // the splits: { id, name, workouts: [ids], days: [id or null, 7 times] }
     plan: [...STARTER_PLAN],                    // ids of the splits followed now
-    sessions: [], goals: [], pauses: [], friends: [], custom: [], tuning: {},
+    sessions: [], goals: [], pauses: [], friends: [], custom: [], programs: [], tuning: {},
+    calendar: {}, // side quests and boss of each week, written by prepareWeek in engine.js
     active: null, sessionsAtBackup: 0,
   };
 }
@@ -56,13 +58,6 @@ export function suggestPlan(goals, total) {
     p.at.forEach((day, i) => { days[day] = i % size + 1; });
     return { split, days, highrep: p.type === 'lift' && lifts.every((x) => x.highrep) };
   });
-}
-// Can this exercise be done with this equipment? gear: list of keys of GEAR.
-export function canDo(e, gear) {
-  if (gear.includes('gym')) return true;
-  if (NEEDS_BARS.includes(e.id) || e.equipment === 'Pull-up Bar') return gear.includes('bars');
-  if (e.equipment === 'Dumbbell') return gear.includes('dumbbells');
-  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball'].includes(e.equipment);
 }
 // Changes the ready-made workouts to fit the equipment and the experience.
 function fitWorkouts(workouts, engine, { gear, experience }) {
@@ -174,7 +169,7 @@ export function readBackup(text, engine) {
   d = d.data;
   if (!(d.v <= DATA_VERSION)) throw new Error('This backup comes from a newer version of the app.');
   const base = freshData(engine);
-  for (const k of ['sessions', 'workouts', 'routines', 'goals', 'pauses', 'friends', 'custom']) {
+  for (const k of ['sessions', 'workouts', 'routines', 'goals', 'pauses', 'friends', 'custom', 'programs']) {
     if (d[k] === undefined) d[k] = k === 'routines' && d.v < 2 ? [] : base[k];
     if (!Array.isArray(d[k])) throw new Error('This backup is damaged.');
   }

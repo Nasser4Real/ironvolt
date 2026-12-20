@@ -21,3 +21,12 @@ Read on 2026-12-18, mostly from the abstracts on PubMed. Studies give directions
 The one-rep max is estimated with the Epley formula: weight x (1 + reps / 30). It is less exact above 10 to 15 reps.
 
 Not used yet: interval training raises VO2max slightly more than steady cardio ([Milanovic 2015](https://pubmed.ncbi.nlm.nih.gov/26243014/)). The app does not record intensity.
+
+## Bosses, cards and player level (checked by simulation, not by studies)
+
+These numbers come from invented lifters trained by the real engine: 11 plan and habit combinations, 1 or 2 years each.
+
+- Player level: 5 workouts a week for 2 years reaches level 34 (`curves.player`).
+- Bosses: one goal a week, taken from the last results. One notch harder after a win, two easier after a loss. The player wins about three out of four.
+- Cards: a fixed bonus on the next workout only, 2 to 4% of the player XP in a year. They never change muscle levels.
+- Smolov Jr and 5/3/1 start from 90% of the one-rep max, so the estimate can be a little wrong without harm.

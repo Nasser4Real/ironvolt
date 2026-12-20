@@ -1,7 +1,7 @@
 // Developer panel: plays every animation and simulates every event of the game.
 // Simulations run in test mode, on a copy of the data that is never saved (see testMode in app.js).
 // To hide the panel: APP.dev = false in config.js.
-import { DAY, shiftDay } from './engine.js';
+import { DAY, shiftDay, seeded } from './engine.js';
 import { freshData } from './store.js';
 import { THEME } from './config.js';
 
@@ -10,16 +10,20 @@ export const SCENES = {
   skill: { kind: 'skill', title: 'Skill unlocked', text: 'Above the Bar', sub: 'Your first pull-up or chin-up', get color() { return THEME.accent; } },
   rank:  { kind: 'rank',  title: 'New rank', text: 'Powerhouse', sub: 'Player level 13', get color() { return THEME.accent; } },
   goal:  { kind: 'goal',  title: 'Main goal reached', text: 'Squat, 100 kg', sub: '+200 XP', color: '#ff4f9a' },
-  boss:  { kind: 'boss',  title: 'Boss defeated', text: 'The Rust King', sub: '+80 XP', color: '#ff5555' },
+  boss:  { kind: 'boss',  title: 'Boss defeated', text: 'Rust King', sub: '+80 XP', color: '#ff5555' },
   run:   { kind: 'run',   title: 'Run complete', text: 'Run 4', sub: 'You finished the whole week.', color: '#ffc233' },
 };
 
 // [id, name, what you will see]
 export const SECTIONS = [
   { title: 'Animations', note: 'Tap the screen to skip one.', rows: [
-    ['bossintro:squat', 'Boss entrance: Squatzilla', 'Squat. The gym slides away, a shadow, then the roar'],
-    ['bossintro:deadlift', 'Boss entrance: Rust King', 'Deadlift. Chains, sparks and a war cry'],
-    ['bossintro:bench', 'Boss entrance: Bench Kong', 'Bench press. He drums on his chest'],
+    ['bossintro:squat', 'Boss entrance: Squatzilla', 'Squat. He roars and the city burns'],
+    ['bossintro:deadlift', 'Boss entrance: Rust King', 'Deadlift. Chains and sparks, then the foundry'],
+    ['bossintro:bench', 'Boss entrance: Bench Kong', 'Bench press. He drums and the volcano wakes up'],
+    ['bossintro:press', 'Boss entrance: Sergeant Major Barbell', 'Overhead press. A siren, then the battlefield'],
+    ['bossintro:pull', 'Boss entrance: Grip Reaper', 'Pull-up. He falls on his chains, then the graveyard wakes up'],
+    ['bossintro:dip', 'Boss entrance: Dip Nukem', 'Dip. He falls like a bomb, then the big explosion'],
+    ['bossintro:row', 'Boss entrance: Barserker', 'Row. One cut of his sword, then the eclipse'],
     ['scene:all', 'Play all 6 in a row', 'Every cutscene, one after the other'],
     ['scene:level', 'Level up', 'A barbell is loaded, then lifted'],
     ['scene:skill', 'Skill unlocked', 'A padlock bursts open'],
@@ -33,15 +37,22 @@ export const SECTIONS = [
     ['beep', 'End of rest sound', 'Two short beeps'],
   ] },
   { title: 'Workout', test: true, rows: [
-    ['finish', 'Finish the next workout', 'Points, levels, quests and the choice of a perk'],
+    ['finish', 'Finish the next workout', 'Points, levels, quests and the choice of a card'],
     ['rest', 'Rest timer', 'A workout with 8 seconds of rest left'],
     ['goal', 'Reach a main goal', 'A goal on your next workout, then the workout that reaches it'],
     ['skills', 'Unlock every skill', 'Then look at the Body tab'],
   ] },
   { title: 'Run and boss', test: true, rows: [
-    ['boss', 'Go to the boss workout', 'All the other workouts of the run are done'],
-    ['bossWin', 'Beat the boss', 'End of the run, with its animations'],
-    ['bossLose', 'Fail against the boss', 'One set is missing'],
+    ['boss', 'Go to the boss workout', 'Then start it and tap FIGHT'],
+    ['bossSquat', 'Fight Squatzilla', 'A squat workout in progress, with its boss'],
+    ['bossBench', 'Fight Bench Kong', 'The same with a bench press'],
+    ['bossDeadlift', 'Fight Rust King', 'The same with a deadlift'],
+    ['bossPress', 'Fight Sergeant Major Barbell', 'The same with an overhead press'],
+    ['bossPull', 'Fight Grip Reaper', 'The same with a pull-up'],
+    ['bossDip', 'Fight Dip Nukem', 'The same with a dip'],
+    ['bossRow', 'Fight Barserker', 'The same with a barbell row'],
+    ['bossWin', 'Beat the boss', 'The goal is reached'],
+    ['bossLose', 'Lose against the boss', 'One rep is missing, twice'],
     ['runLost', 'Lose a run', 'Two workouts, then too many days off'],
   ] },
   { title: 'Time', test: true, rows: [
@@ -61,7 +72,7 @@ export const SECTIONS = [
 ];
 
 export const NOT_BUILT = [
-  ['Special programs like Smolov', 'For some exercises only'],
+  ['The full Smolov', '13 weeks. Smolov Jr and 5/3/1 are on the exercise pages'],
   ['More cardio schemes', 'Only steady cardio exists today'],
   ['Online backup', 'Data stays on the phone for now'],
   ['Community scores', 'Friends share a code by hand for now'],
@@ -71,39 +82,48 @@ export const NOT_BUILT = [
 // Weights for an exercise that has no history yet, in kg.
 const FIRST = { power_lower: 60, power_upper: 40, accessory: 20, isolation: 10 };
 
-// An invented session for a planned workout. mode: 'best' (top of the range) or 'short' (last set missing).
+// An invented session for a planned workout. mode: 'best' (top of the range) or 'short' (last set missing, boss lost).
 export function fakeSession(E, data, plan, t, mode) {
   const { workout, split, day, due } = plan, state = E.derive(data, t);
   const items = workout.items.filter((i) => E.getEx(i.ex)).map((i) => {
     const g = E.suggest(i.ex, i, state, data.settings, t), loaded = ['weight', 'assist', 'carry'].includes(g.e.type);
     const w = loaded ? g.weight ?? FIRST[g.e.category] ?? 20 : undefined;
-    const sets = (mode === 'best' ? g.fill.map(() => g.max) : g.aim || g.fill).map((v) => {
+    const sets = (mode === 'best' && !g.weights ? g.fill.map(() => g.max) : g.aim || g.fill).map((v, n) => {
       const s = g.unit === 'reps' ? { r: v } : { s: g.unit === 'min' ? v * 60 : v };
-      if (loaded) s.w = w;
+      if (loaded) s.w = g.weights?.[n] ?? w;
       if (g.unit === 'min') s.km = Math.round(v / 6 * 10) / 10;
       return s;
     });
-    return { ex: i.ex, scheme: g.scheme.id, planned: g.sets, sets };
+    return { ex: i.ex, scheme: g.scheme.id, planned: g.sets, sets, ...(g.program ? { program: g.program } : {}) };
   });
   if (mode === 'short') items.at(-1)?.sets.pop();
+  const goal = E.bossFor(data, state, workout.id, due, t);
+  if (goal) {
+    const it = E.addBoss(items, goal);
+    if (mode === 'short' || (!mode && seeded('fight' + due)() < 0.3)) { const hit = it.sets.filter((x) => x.boss || goal.total || goal.s); hit.forEach((x) => { if (goal.r || goal.total) x.r = Math.max(1, x.r - 1); else x.s -= 60 * (x.s > 120) || 5; }); if (hit[0]?.boss) { it.sets.splice(1, 1, { ...hit[0] }); if (goal.r) it.sets.forEach((x) => { if ((x.w ?? 0) >= (goal.w ?? 0)) x.r = Math.min(x.r, Math.max(1, goal.r - 1)); }); } }
+  }
   return {
     id: 'dev' + Math.random().toString(36).slice(2, 9), workoutId: workout.id, name: workout.name, start: t - 50 * 6e4, end: t,
     routineId: split.id, slot: day, due, runLength: E.weekLength(data), bw: data.settings.bodyweight || 80,
     windows: E.windows(E.week(data, t).flat().map((p) => p.workout.id), data.workouts), items,
   };
 }
-// Takes the first perk offered after the last workout.
-function takePerk(E, data, t) {
-  const s = data.sessions.at(-1), offer = E.derive(data, t).results[s.id].perkChoices;
-  if (offer) s.perk = offer[0].id;
+// Writes the quests and the boss of the week, like the app does when it opens.
+const openWeek = (E, data, t) => E.prepareWeek(data, E.derive(data, t), t);
+// Takes the first card offered after the last workout.
+function takeCard(E, data, t) {
+  const offer = E.cards(data, E.derive(data, t), t);
+  if (offer) data.sessions.at(-1).perk = { id: offer[0].id, ...(offer[0].ex ? { ex: offer[0].ex } : {}) };
 }
 // Replaces the history with invented weeks that follow the chosen splits, until yesterday.
 export function fakeHistory(E, data, days, now) {
-  data.sessions = []; data.active = null; data.pauses = [];
+  data.sessions = []; data.active = null; data.pauses = []; data.calendar = {};
   for (let i = days; i > 0; i--) {
     const t = shiftDay(now, -i);
-    E.planned(data, t).filter((p) => p.workout.items.length).forEach((p, n) => { data.sessions.push(fakeSession(E, data, p, t + n * 36e5)); takePerk(E, data, t + n * 36e5); });
+    openWeek(E, data, t);
+    E.planned(data, t).filter((p) => p.workout.items.length).forEach((p, n) => { data.sessions.push(fakeSession(E, data, p, t + n * 36e5)); takeCard(E, data, t + n * 36e5); });
   }
+  openWeek(E, data, now);
 }
 
 // One simulation. `app` gives access to the test copy: { data, E, state, recalc, go, reset, finish, skip, startLive, toast }.
@@ -119,14 +139,23 @@ export function simulate(id, app) {
   const home = () => { app.recalc(); app.reset('home'); };
   const next = () => E.nextUp(d, Date.now());
   const addNext = (mode) => { const s = fakeSession(E, d, next(), Date.now(), mode); d.sessions.push(s); app.recalc(); return s; };
-  // Every workout of the run except the last one.
+  // Trains until the next workout is the one of the boss. Jumps to its day if needed.
   const toBoss = () => {
-    fakeHistory(E, d, 14, now); app.recalc();
-    for (let i = 0; i < 20; i++) {
-      const r = app.state.run;
-      if (r && r.length > 1 && r.sessions.length === r.length - 1) return;
-      addNext(); takePerk(E, d, Date.now()); app.recalc();
+    fakeHistory(E, d, 28, now); app.recalc();
+    for (let i = 0; i < 21; i++) {
+      const t = Date.now(), n = next();
+      if (n && !n.inDays && E.bossFor(d, app.state, n.workout.id, n.due, t)) return n;
+      if (n && !n.inDays) { addNext(); takeCard(E, d, t); } else app.skip(1);
+      openWeek(E, d, Date.now()); app.recalc();
     }
+    throw new Error('no boss in the next weeks');
+  };
+  // A workout of today with the boss of one exercise.
+  const duel = (ex) => {
+    fakeHistory(E, d, 28, now); app.recalc();
+    const W = d.workouts.find((w) => w.items.some((i) => i.ex === ex)), s = fakeSession(E, d, { workout: W, split: { id: null }, day: null, due: null }, Date.now());
+    if (!app.state.ex[ex]) { s.end = now - 3 * DAY; s.start = s.end - 36e5; d.sessions.push(s); d.sessions.sort((x, y) => x.end - y.end); app.recalc(); }
+    return app.startLive({ workout: W, split: { id: null }, due: null, day: null }, 0, E.bossGoal({ ex, type: 'reps' }, d, app.state));
   };
   switch (id) {
     case 'finish': return app.finish(addNext());
@@ -142,8 +171,15 @@ export function simulate(id, app) {
       items.push({ ex: 'running', planned: 8, sets: Array(8).fill({ s: 7200 }) }, { ex: 'hamstring-stretch', planned: 120, sets: Array(120).fill({ s: 60 }) });
       d.sessions.push({ id: 'dev' + now, name: 'Every skill', start: now - DAY / 24, end: now, slot: null, bw, items }); app.recalc(); return app.reset('body');
     }
-    case 'boss': { toBoss(); const n = next(); return app.reset('overview', { workoutId: n.workout.id, split: n.split.id, due: n.due }); }
-    case 'bossWin': toBoss(); return app.finish(addNext('best'));
+    case 'bossSquat': return duel('squat');
+    case 'bossBench': return duel('bench-press');
+    case 'bossDeadlift': return duel('deadlift');
+    case 'bossPress': return duel('overhead-press');
+    case 'bossPull': return duel('pull-up');
+    case 'bossDip': return duel('dip');
+    case 'bossRow': return duel('barbell-row');
+    case 'boss': { const n = toBoss(); return app.reset('overview', { workoutId: n.workout.id, split: n.split.id, due: n.due }); }
+    case 'bossWin': toBoss(); return app.finish(addNext('win'));
     case 'bossLose': toBoss(); return app.finish(addNext('short'));
     case 'runLost': d.sessions = []; app.recalc(); addNext(); addNext(); app.skip(Math.ceil(E.T.run.maxDays) + 1); app.recalc(); return app.reset('quests');
     case 'day': app.skip(1); return home();

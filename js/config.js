@@ -105,8 +105,14 @@ export const TUNING = {
     // Value of one rep: the heavier the weight, the more it counts [6] [11] [12]. possible = reps you could do with this weight, from your one-rep max.
     // A set gives reps / (possible - spare), never more than 1. Below `floor` reps a set cannot be full. Holds: seconds, with share of your record.
     // The one-rep max is the best of the last `sessions` sessions and of today.
-    reps: { floor: 6, spare: 2, sessions: 5, holdShare: 0.8 },
-    regain: 2,             // a lost level comes back this many times faster [5]
+    // Above `most` possible reps (or `mostSec` seconds for a hold) the weight is too light to build much muscle: the value drops.
+    reps: { floor: 6, spare: 2, sessions: 5, holdShare: 0.8, most: 35, mostSec: 120 },
+    // A lost level comes back faster [5]: this many times, or best XP ever / regainPer if that is more (about 10% of the best XP comes back each week).
+    regain: 2, regainPer: 1000,
+    // The four life skills have the same weekly slowdown. dose: raw XP of a normal week, which gives `gives` XP (level 15 after 1 year).
+    skills: { gives: 80, dose: { strength: 140, endurance: 375, mobility: 100, balance: 50 } },
+    // Minutes of these count double for the cardio level. The Easy / Hard button of a workout decides for one day.
+    hardCardio: { mult: 2, list: ['running', 'jump-rope', 'rowing', 'skierg', 'stair-climber', 'assault-bike', 'battle-ropes'] },
   },
   // ---- STRENGTH (life skill and exercise levels) ----
   strength: {
@@ -114,6 +120,9 @@ export const TUNING = {
     extraSet: 0.5,         // ...then this share for the next ones
     load: { at: 0.6, value: 0.4, slope: 2 }, // strength of a set: 0.4 at 60% of the one-rep max, full from 90%. Heavy weights build more strength [6] [13]
     skillRate: 0.5,        // life skill XP for each strength XP
+    // Color of the three big lifts: one-rep max / body weight. gold: an elite lifter. shares: blue, turquoise, violet, pink, gold
+    gold: { squat: { m: 2.83, f: 2.26 }, 'bench-press': { m: 1.95, f: 1.35 }, deadlift: { m: 3.25, f: 2.66 } },
+    shares: [0.35, 0.5, 0.65, 0.8, 1],
   },
 
   // ---- LEVEL CURVES: total XP for level n = base * (n - 1) ^ power ------------
@@ -121,7 +130,7 @@ export const TUNING = {
     muscle:   { base: 26,  power: 2 }, // fast at first, then slower, as in long studies [7]. 100 XP a week = level 15 after 1 year, 22 after 2
     trait:    { base: 60,  power: 1.6 },
     exercise: { base: 40,  power: 1.5 },
-    player:   { base: 220, power: 1.6 },
+    player:   { base: 174, power: 2 }, // counts all the work and never drops. 5 workouts a week: Storm Bringer after 2 years
   },
   exerciseGainXp: 12,      // exercise XP for each 1% of strength gained since day one
 
@@ -146,8 +155,8 @@ export const TUNING = {
     balance:      { xp: 1.1, scheme: 'bodyweight', step: 1, traits: { balance: 1, strength: 0.4 } },
     hold:         { xp: 0.9, scheme: 'hold',       step: 1, traits: { endurance: 0.4, balance: 0.4, strength: 0.3 } },
     conditioning: { xp: 1.0, scheme: 'bodyweight', step: 1, traits: { endurance: 1 } },
-    mobility:     { xp: 0.5, scheme: 'stretch',    step: 1, traits: { mobility: 2 } },
-    cardio:       { xp: 1.0, scheme: 'steady',     step: 1, traits: { endurance: 1 }, cardio: true, otherShare: 0.2 },
+    mobility:     { xp: 0.5, size: 0, scheme: 'stretch',    step: 1, traits: { mobility: 2 } },
+    cardio:       { xp: 1.0, scheme: 'steady',     step: 1, traits: { endurance: 1 }, cardio: true, otherShare: 0.02 },
   },
 
   // ---- FINE-TUNING OF SINGLE EXERCISES ---------------------------------------------
@@ -173,12 +182,35 @@ export const TUNING = {
     hold:       { name: 'Hold',       unit: 'sec',  sets: 3, min: 20, max: 60, rest: 60,  add: 5, fits: ['hold', 'carry'] },
     stretch:    { name: 'Stretch',    unit: 'sec',  sets: 2, min: 30, max: 60, rest: 15,  add: 5, fits: ['hold'] },
     steady:     { name: 'Steady',     unit: 'min',  sets: 1, min: 15, max: 45, rest: 0,   add: 2, fits: ['cardio'] },
+    // The programs below. Never proposed as a normal scheme.
+    smolovjr:   { name: 'Smolov Jr',  unit: 'reps', sets: 6, min: 3,  max: 6,  rest: 180, program: true, fits: ['weight'] },
+    five31:     { name: '5/3/1',      unit: 'reps', sets: 3, min: 1,  max: 5,  rest: 180, program: true, fits: ['weight'] },
   },
+  // ---- PROGRAMS ------------------------------------------------------------------------
+  // Weights are shares of the training max = `of` x one-rep max. Upper and lower body lifts do not grow at the same speed.
+  programs: {
+    smolovjr: { of: 0.9, perWeek: 4, weeks: 3, lifts: ['squat', 'bench-press'], text: '3 hard weeks, 4 times a week. Only for this lift.',
+      days: [[6, 6, 0.7], [7, 5, 0.75], [8, 4, 0.8], [10, 3, 0.85]],      // sets, reps, share
+      add: { kg: { upper: 2.5, lower: 5 }, lb: { upper: 5, lower: 10 } }, // more weight each week
+      least: { squat: { m: 1.5, f: 0.75 }, 'bench-press': { m: 1.25, f: 0.5 } } }, // a warning below this one-rep max / body weight
+    five31: { of: 0.9, perWeek: 1, weeks: 3, lifts: ['squat', 'bench-press', 'deadlift', 'overhead-press'], text: 'Once a week, in cycles of 3 weeks. Slow and steady, for months.',
+      days: [[[5, 0.65], [5, 0.75], [5, 0.85]], [[3, 0.7], [3, 0.8], [3, 0.9]], [[5, 0.75], [3, 0.85], [1, 0.95]]], // [reps, share] of each set. The last one: as many as you can
+      add: { kg: { upper: 2.5, lower: 5 }, lb: { upper: 5, lower: 10 } } }, // more weight each cycle
+  },
+  // ---- HARDER VERSIONS of body weight exercises, offered at the top of the rep range ------------
+  ladders: [
+    ['wall-push-up', 'knee-push-up', 'incline-push-up', 'push-up', 'decline-push-up', 'archer-push-up', 'weighted-push-up'],
+    ['negative-pull-up', 'assisted-pull-up', 'pull-up', 'weighted-pull-up'],
+    ['bodyweight-squat', 'forward-lunge', 'assisted-pistol-squat', 'pistol-squat'],
+    ['pike-push-up', 'feet-elevated-pike-push-up', 'wall-handstand-push-up', 'handstand-push-up'],
+    ['bench-dip', 'assisted-dip', 'dip', 'weighted-dip'],
+  ],
   progression: {
     missesBeforeDrop: 2,   // sessions in a row below the minimum before going lighter
     dropTo: 0.9,           // ...to 90% of the weight
     layoffDays: 28,        // after a break this long, restart lighter
     layoffTo: 0.9,
+    moreReps: 20,          // when the next weight is too big a jump: one more rep each time, up to this
     repsInReserve: 2,      // safety margin when estimating a first weight from another scheme
     e1rmMaxReps: 20,       // sets above this count as this many reps in the one-rep-max estimate
   },
@@ -208,50 +240,59 @@ export const TUNING = {
   ],
 
   // ---- QUESTS ------------------------------------------------------------------------------
-  // The main quest each week is to do every planned workout. Side quests are drawn from this pool.
-  // stat: sessions | sets | prs | cardioMin | stretchSets | balanceSets | newExercises
-  //       | weakest (sets on your weakest muscle) | muscle:<bar>
+  // The main quest each week is to do every planned workout. The five side quests are written on Monday for this user (weekQuests in engine.js).
   mainQuestXp: 120,
-  sideQuestsPerWeek: 3,
-  sideQuests: [
-    { id: 'cardio20',  text: 'Do 20 minutes of cardio',              stat: 'cardioMin',    target: 20, xp: 50 },
-    { id: 'cardio45',  text: 'Do 45 minutes of cardio',              stat: 'cardioMin',    target: 45, xp: 90 },
-    { id: 'stretch4',  text: 'Do 4 stretching sets',                 stat: 'stretchSets',  target: 4,  xp: 40 },
-    { id: 'balance4',  text: 'Do 4 sets of balance exercises',       stat: 'balanceSets',  target: 4,  xp: 50 },
-    { id: 'weakest6',  text: 'Do 6 sets for your weakest: {muscle}', stat: 'weakest',      target: 6,  xp: 60 },
-    { id: 'core6',     text: 'Do 6 core sets',                       stat: 'muscle:core',  target: 6,  xp: 40 },
-    { id: 'pr1',       text: 'Break a personal record',              stat: 'prs',          target: 1,  xp: 60 },
-    { id: 'pr3',       text: 'Break 3 personal records',             stat: 'prs',          target: 3,  xp: 110 },
-    { id: 'new1',      text: 'Try an exercise you never did',        stat: 'newExercises', target: 1,  xp: 40 },
-    { id: 'sets50',    text: 'Finish 50 sets',                       stat: 'sets',         target: 50, xp: 70 },
-  ],
+  quests: {
+    plan:     { xp: 50, share: 0.9 },            // this share of the planned sets
+    progress: { xp: 60, most: 5, first: 2 },     // beat your last result on 1 to `most` exercises, from your recent weeks
+    muscle:   { xp: 40, more: 4 },               // a bit more: sets for one of the muscles your plan forgets
+    cardio:   { xp: 40, more: 15, least: 20 },   // a bit more: minutes over your usual week
+    stretch:  { xp: 40, more: 3, least: 4 },     // a bit more: stretching sets over your plan
+  },
   goalXp: 200,             // reaching one of your own main goals
 
   // ---- RUNS (rogue-like) ----------------------------------------------------------------------
-  // The workouts planned in a week make a run. After each workout you pick 1 of 3 perks,
-  // active until the run ends. The last workout is a boss. Too slow and the run is lost.
-  run: {
-    maxDays: 9,
-    choices: 3,
-    bossXp: 80,
-    completeXp: 60,
-    bosses: ['The Rust King', 'Gravity Baron', 'Captain Couch', 'Lady Plateau', 'Doctor Snooze', 'The Skipper'],
-  },
-  // effect: { muscle | scheme | category | all, mult } or { noSoftCap } or { prMult } or { graceDays }
+  // The workouts planned in a week make a run. After each workout you pick 1 of 3 cards, for the next one. Too slow and the run is lost.
+  run: { maxDays: 9, choices: 3, completeXp: 60 },
+  // Cards: fixed XP for one small job in the next workout. They never change the levels of the muscles. kind: one of each is offered.
+  // boss: only before a boss (true) or never before one (false).
   perks: [
-    { id: 'press',    icon: 'bolt',   name: 'Chest Current',  text: 'Chest XP +40%',                   effect: { muscle: 'chest', mult: 1.4 } },
-    { id: 'wings',    icon: 'bolt',   name: 'Wing Span',      text: 'Back XP +40%',                    effect: { muscle: 'back', mult: 1.4 } },
-    { id: 'boulder',  icon: 'bolt',   name: 'Boulder Coils',  text: 'Shoulder XP +40%',                effect: { muscle: 'shoulders', mult: 1.4 } },
-    { id: 'cables',   icon: 'bolt',   name: 'Live Cables',    text: 'Arm XP +40%',                     effect: { muscle: 'arms', mult: 1.4 } },
-    { id: 'pistons',  icon: 'bolt',   name: 'Pistons',        text: 'Leg XP +40%',                     effect: { muscle: 'legs', mult: 1.4 } },
-    { id: 'reactor',  icon: 'bolt',   name: 'Core Reactor',   text: 'Core XP +60%',                    effect: { muscle: 'core', mult: 1.6 } },
-    { id: 'turbine',  icon: 'bolt',   name: 'Heart Turbine',  text: 'Cardio XP +60%',                  effect: { muscle: 'cardio', mult: 1.6 } },
-    { id: 'anvil',    icon: 'weight', name: 'Anvil',          text: 'Heavy scheme XP +25%',            effect: { scheme: 'heavy', mult: 1.25 } },
-    { id: 'marathon', icon: 'weight', name: 'Slow Burn',      text: 'High-rep scheme XP +25%',         effect: { scheme: 'highrep', mult: 1.25 } },
-    { id: 'surge',    icon: 'star',   name: 'Surge',          text: 'All XP +12%',                     effect: { all: true, mult: 1.12 } },
-    { id: 'overtime', icon: 'timer',  name: 'Overtime',       text: 'Extra sets keep their full XP',   effect: { noSoftCap: true } },
-    { id: 'records',  icon: 'trophy', name: 'Record Hunter',  text: 'Personal records pay double',     effect: { prMult: 2 } },
-    { id: 'battery',  icon: 'shield', name: 'Backup Battery', text: 'Levels hold 2 more days',         effect: { graceDays: 2 } },
+    { id: 'surge',    kind: 'safe', xp: 15, icon: 'bolt',   name: 'Surge',          text: 'Finish your next workout', boss: false },
+    { id: 'cooldown', kind: 'safe', xp: 15, icon: 'body',   name: 'Cooldown',       text: 'Do 2 stretching sets', sets: 2 },
+    { id: 'battery',  kind: 'safe', xp: 0,  icon: 'shield', name: 'Backup Battery', text: 'Levels hold 2 more days', days: 2 },
+    { id: 'net',      kind: 'safe', xp: 40, icon: 'shield', name: 'Safety Net',     text: 'XP even if the boss wins', boss: true },
+    { id: 'full',     kind: 'work', xp: 20, icon: 'check',  name: 'Full Charge',    text: 'Do every planned set' },
+    { id: 'ontime',   kind: 'work', xp: 20, icon: 'timer',  name: 'On Schedule',    text: 'Train on the planned day', boss: false },
+    { id: 'turbine',  kind: 'work', xp: 20, icon: 'run',    name: 'Heart Turbine',  text: 'Add 10 minutes of cardio', minutes: 10 },
+    { id: 'beat',     kind: 'hard', xp: 30, icon: 'flame',  name: 'Beat yourself',  text: 'Beat your last time: {exercise}',
+      names: { chest: 'Chest Current', back: 'Wing Span', shoulders: 'Boulder Coils', arms: 'Live Cables', legs: 'Pistons', core: 'Core Reactor' } },
+    { id: 'records',  kind: 'hard', xp: 30, icon: 'trophy', name: 'Record Hunter',  text: 'Break a personal record', boss: false },
+    { id: 'bet',      kind: 'hard', xp: 20, icon: 'skull',  name: 'Boss Bet',       text: 'Beat the boss', boss: true },
+  ],
+
+  // ---- BOSSES ---------------------------------------------------------------------------------
+  // One a week: a precise goal on an exercise of your plan, chosen by the app on Monday. All types: see bossTypes in engine.js.
+  boss: {
+    xp: 80, tries: 2,
+    weights: { comeback: 12, test: 5, volume: 3, harder: 4, revanche: 3, endurance: 2, reps: 2 }, // how often each type is drawn
+    classic: 3,            // the big exercises of the list below are drawn this many times more often
+    testReps: 5, testEvery: 28, testStep: 0.015, // a test: 5 reps, not more than once in 28 days per exercise, 1.5% heavier per notch
+    stale: 21,             // days without a record before a volume boss
+    volume: 1, volumeStep: 0.04, // volume: one more set, with this share of your usual reps in each
+    long: 1.1, longStep: 0.05, // endurance: share of your last time
+    harderAt: 15, harderReps: 3, // a harder version: 3 reps, one more per notch
+    away: 21,              // days without an exercise before a revanche
+    notch: { win: 1, loss: -2, most: 6 }, // the difficulty follows your results
+    classics: ['bench-press', 'squat', 'deadlift', 'overhead-press', 'barbell-row', 'pull-up', 'dip', 'push-up', 'chin-up', 'lat-pulldown', 'running', 'weighted-pull-up', 'weighted-dip'],
+  },
+  // Who guards what. The first line that fits wins. ids: words in the name of the exercise, main: main muscle, category, type: type of boss.
+  bosses: [
+    { id: 'couch', name: 'Captain Couch', type: 'comeback' }, { id: 'row', name: 'Barserker', ids: 'row$|^rowing$' }, { id: 'skipper', name: 'The Skipper', category: 'cardio' }, { id: 'snooze', name: 'Doctor Snooze', category: 'mobility' },
+    { id: 'deadlift', name: 'Rust King', ids: 'deadlift' }, { id: 'squat', name: 'Squatzilla', ids: 'squat|leg-press|lunge' },
+    { id: 'press', name: 'Sergeant Major Barbell', ids: 'pike|handstand|shoulder-press|overhead-press|(seated|standing)-dumbbell-press|push-press|landmine-press|wall-walk|arnold' }, { id: 'crab', name: 'Sergeant Crab', ids: 'push-up' },
+    { id: 'pull', name: 'Grip Reaper', ids: 'pull-up|chin-up|pulldown|^(dead|active)-hang$' }, { id: 'dip', name: 'Dip Nukem', ids: '^(weighted-|chest-|assisted-|bench-|chair-)?dip$' },
+    { id: 'bench', name: 'Bench Kong', main: 'chest' }, { id: 'plateau', name: 'Lady Plateau', group: 'core' },
+    { id: 'medusa', name: 'Cable Medusa' },
   ],
 
   // ---- SKILLS TO UNLOCK ---------------------------------------------------------------------------

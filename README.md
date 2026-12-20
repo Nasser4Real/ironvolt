@@ -6,7 +6,7 @@ A workout tracker with levels, quests, skills and weekly rogue-like runs. It is 
 
 | What | Where |
 |---|---|
-| XP, level curves, decay, schemes, ranks, quests, perks, bosses, skills | `js/config.js` |
+| XP, level curves, decay, schemes, ranks, quests, cards (`perks`), bosses, programs, skills | `js/config.js` |
 | Hidden category of each exercise | last column in `js/exercises.js` |
 | One exercise only | `TUNING.exercises` in `js/config.js` |
 | Studies behind the level numbers | `RESEARCH.md` |
@@ -26,7 +26,8 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 - `js/body.js`: the body, one shape per muscle, for a man and a woman. Colors of the app: `THEMES` in `js/config.js`
 - `js/intro.js`: the first-launch poster and its two animations. Goals and suggested splits: `GOALS` in `js/config.js`
 - `js/cutscene.js`, `js/art.js`: animations and icons
-- `js/bossfight.js`: the entrance of a boss. Its pictures are in `img/boss`, cut from the drawings in `art/source` by `art/build.py`. Its sounds: `js/sfx.js`
+- `js/bossworlds.js`: the sceneries of the war cry (burning city, foundry, jungle, battlefield).
+- `js/bossfight.js`: the entrance of a boss, played by the FIGHT button. A boss without drawings is fought without an entrance. Its pictures are in `img/boss`, cut from the drawings in `art/source` by `art/build.py`. Its sounds: `js/sfx.js`
 - `sw.js`: offline use. Add new files to its list.
 - `art/source` stays on the Mac (see `.gitignore`)
 

@@ -18,15 +18,15 @@ for i,n in (('squatzilla','squatzilla'),('squatzilla-roar','squatzilla-roar')):
     Image.fromarray(o).save(O+n+'.webp',lossless=True,exact=False)
     ys,xs=np.where(o[...,3]>0); print(n,'box',xs.min(),ys.min(),xs.max(),ys.max())
 # Drawings with pixels of several sizes: kept large (1000 x 1000). The shade file is the body without its glow.
-# The number: how far the war cry moves up, so that both poses stand on the same ground.
-for n,up in (('rustking',0),('benchkong',20)):
+# The number: how far the war cry moves up, so that both poses stand on the same ground. Last: the calm pose has glowing parts.
+for n,up,glow in (('rustking',0,True),('benchkong',20,True),('sergeant',0,False),('reaper',0,False),('nukem',0,False),('barserker',0,False)):
     for f in (n,n+'-roar'):
         im=Image.open(D+f+'.webp').convert('RGBA').resize((1000,1000),Image.BOX); a=np.asarray(im).copy(); a[a[...,3]<6]=0
         if f!=n and up: a=np.roll(a,-up,0)
         Image.fromarray(a).save(O+f+'.webp',quality=90,alpha_quality=95,method=6)
         ys,xs=np.where(a[...,3]>200); print(f,'box',xs.min(),ys.min(),xs.max(),ys.max())
         if f!=n: continue
-        c=a.astype(int); m=(c[...,3]>235)&~((c[...,0]>225)&(c[...,1]>150)&(c[...,2]<190)&(np.arange(1000)[:,None]>450))
+        c=a.astype(int); m=(c[...,3]>235)&~(glow&(c[...,0]>225)&(c[...,1]>150)&(c[...,2]<190)&(np.arange(1000)[:,None]>450))
         lab,k=N.label(m,np.ones((3,3))); z=np.bincount(lab.ravel()); m&=z[lab]>1500; m=N.binary_closing(m,np.ones((3,3)))
         o=np.zeros((1000,1000,4),np.uint8); o[m]=(255,255,255,255); Image.fromarray(o).save(O+n+'-shade.webp',lossless=True)
 L=lambda i:np.asarray(Image.open(D+f'{i}.webp').convert('RGBA'))[500:1500].copy()
