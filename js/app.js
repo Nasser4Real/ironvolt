@@ -1,7 +1,7 @@
 // Screens and interactions.
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
-import { createAccount, MAIL_FROM } from './account.js';
+import { createAccount, MAIL_FROM, nickname, boardCard } from './account.js';
 import { freshData, load, save, accountStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
@@ -90,6 +90,7 @@ const cloud = createAccount({ store: accountStore, app: {
   paused: () => !!real,
   read: () => (real || !data.onboarded ? null : data),
   check: (d) => { if (!(d.v <= DATA_VERSION)) throw Object.assign(new Error('newer'), { code: 'NEWER' }); return readBackup(JSON.stringify({ app: 'ironvolt', data: d }), createEngine()); },
+  card: () => (real || !data.onboarded ? undefined : data.profile.board ? boardCard(data.profile.board, state.player.level, weekStart(Date.now()), state.weeks[weekKey(Date.now())]?.score || 0) : null),
   apply: (next) => {
     const old = data, here = data.onboarded ? route().name : 'home';
     if (real || (data.onboarded && here !== 'account' && document.activeElement?.matches('input,textarea,select'))) return false; // not while typing
@@ -111,6 +112,28 @@ const mailHelp = `<ul class="dim small"><li>It can take a few minutes.</li><li>L
 function cloudLine() {
   const { state: st, error } = cloud.status, last = cloud.at ? `Last copy ${ago(cloud.at)}.` : '';
   return st === 'busy' ? 'Copying…' : st === 'ok' ? `<b class="accent">Saved online.</b> ${last}` : st === 'signin' || st === 'update' ? `<b class="bad">${error}</b>` : `${error || 'Waiting for internet.'} ${last}`;
+}
+// The leaderboard of everyone who joined. Kept one minute, so moving between pages does not ask again.
+let boardTab = 'all', world = { at: 0, busy: false };
+async function loadBoard(again) {
+  if (world.busy || (!again && Date.now() - world.at < 6e4)) return;
+  world.busy = true;
+  try { await cloud.sync().catch(() => {}); world = { at: Date.now(), busy: true, ...(await cloud.board(weekStart(Date.now()))) }; } catch (e) { world = { at: Date.now(), busy: true, error: e.code === 'PERMISSION_DENIED' ? 'The leaderboard is not open yet.' : e.code ? e.message : 'The leaderboard could not be read.' }; }
+  world.busy = false;
+  const el = $('#board'); if (el) el.innerHTML = boardList();
+}
+const rankRow = (place, name, text, score, more = '', me = false) => `<div class="rankrow ${me ? 'me' : ''}"><b class="pos">${place}</b><span class="grow"><b>${esc(name)}</b><small class="dim">${esc(text)}</small></span><b>${score}</b>${more}</div>`;
+function boardList() {
+  if (world.error) return `<p class="dim">${world.error}</p>${btn('boardAgain', 'Try again', 'line')}`;
+  if (!world.rows) return '<p class="dim">Loading…</p>';
+  const mine = world.place ? rankRow(world.place, data.profile.board, `You, level ${state.player.level}`, state.weeks[weekKey(Date.now())]?.score || 0, '', true) : '';
+  return `${world.rows.map((r, i) => rankRow(i + 1, r.n, `${r.me ? 'You, level' : 'Level'} ${r.l}`, r.s, '', r.me)).join('')}${mine}<p class="dim small">${plural(world.all, 'player')} joined. Everyone starts again at 0 on Monday.</p>`;
+}
+function boardAll() {
+  if (real) return '<p class="dim">Stop the test mode to see it.</p>';
+  if (!cloud.on || cloud.status.state === 'signin') return `<p class="dim">Compare your week with everyone who joined.</p>${btn('go', cloud.on ? 'Sign in again' : 'Create a free account', 'line on', 'data-to="account"')}`;
+  if (!data.profile.board) return `<p class="dim">Compare your week with everyone who joined. They see only your nickname, your level and your points of the week.</p>${btn('boardJoin', 'Join the leaderboard', 'line on')}`;
+  return `<div id="board" aria-live="polite">${boardList()}</div>${btn('boardEdit', 'Nickname or leave', 'text small')}`;
 }
 function rebuild() {
   try { E = createEngine(data?.tuning, data?.custom); } catch { E = createEngine({}, data?.custom); }
@@ -633,8 +656,9 @@ V.scores = () => {
   return `${questHead('scores')}
     <section class="card"><div class="score"><small>This week</small><b>${cur}</b><span>points</span>${past.length ? `<p class="${cur >= lastSoFar ? 'accent' : 'dim'}">${cur === lastSoFar ? 'Level with' : `${Math.abs(cur - lastSoFar)} ${cur > lastSoFar ? 'ahead of' : 'behind'}`} last week at this point</p>` : '<p class="dim">Your first week sets the score to beat.</p>'}</div>
       ${past.length ? `<div class="weeks" role="img" aria-label="Points of the last 8 weeks: ${weeks.map((w) => w.score).join(', ')}">${weeks.map((w, i) => `<div class="${i === 7 ? 'on' : ''}"><small>${w.score || ''}</small><i style="height:${(w.score / max) * 90}px"></i><span>${new Date(w.start).getDate()}/${new Date(w.start).getMonth() + 1}</span></div>`).join('')}</div>` : ''}</section>
-    <section class="card"><h3>Leaderboard</h3>${board.map((b, i) => `<div class="rankrow ${b.me ? 'me' : ''}"><b class="pos">${i + 1}</b><span class="grow"><b>${esc(b.n)}</b><small class="dim">${esc(b.d)}</small></span><b>${b.s}</b>${b.id ? btn('dropFriend', icon('x', 16), 'mini', `data-id="${b.id}" aria-label="Remove ${esc(b.n)}"`) : ''}</div>`).join('')}
-      <div class="two">${btn('shareScore', 'Share my score', 'line')}${btn('addFriend', 'Add a friend', 'line')}</div></section>
+    <section class="card"><h3>Leaderboard</h3><div class="seg">${[['all', 'Everyone'], ['me', 'Me and friends']].map(([k, n]) => btn('boardTab', n, boardTab === k ? 'on' : '', `data-k="${k}" aria-pressed="${boardTab === k}"`)).join('')}</div>
+      ${boardTab === 'all' ? boardAll() : `${board.map((b, i) => rankRow(i + 1, b.n, b.d, b.s, b.id ? btn('dropFriend', icon('x', 16), 'mini', `data-id="${b.id}" aria-label="Remove ${esc(b.n)}"`) : '', b.me)).join('')}
+      <div class="two">${btn('shareScore', 'Share my score', 'line')}${btn('addFriend', 'Add a friend', 'line')}</div>`}</section>
     <details class="card fold"><summary><h3 class="grow">Past workouts</h3><span class="dim small">${state.sessions.length}</span></summary>${[...state.sessions].reverse().slice(0, 60).map((s) => btn('go', `<span class="grow"><b>${esc(s.name)}</b><small class="dim">${date(s.end)}</small></span><b>${state.results[s.id].score}</b>`, 'plain hist', `data-to="summary" data-id="${s.id}"`)).join('') || '<p class="dim">Your workouts will appear here.</p>'}</details>
     <details class="card fold"><summary><h3 class="grow">Past runs</h3><span class="dim small">${runs.length || ''}</span></summary>${runs.map((r) => `<div class="event">${icon(r.end === 'done' ? (r.boss?.win ? 'skull' : 'flame') : 'x', 20)}<span class="grow">Run ${r.n}: ${r.end === 'done' ? (r.boss?.win ? 'boss defeated' : 'complete') : `ended at ${r.sessions.length} of ${r.length}`}</span><b>${r.score}</b></div>`).join('') || '<p class="dim">Each week of training is a run. Finish all its workouts.</p>'}</details>
   </main>${tabs('quests')}`;
@@ -659,7 +683,7 @@ V.account = () => `${head('Account')}<main>${cloud.on && cloud.status.state !== 
   ${btn('signOut', 'Sign out', 'line')}${btn('deleteAccount', 'Delete my account', 'line danger')}` : `
   <section class="card"><div><h3>${cloud.on ? 'Sign in again' : 'Keep your progress safe'}</h3><p class="dim small">${cloud.on ? 'The online copy has stopped. Your data is still on this phone.' : 'With a free account, your workouts are copied online. If you change or lose your phone, sign in and get them back.'}</p></div>${signForm(cloud.on ? 'sign' : '')}</section>
   ${cloud.on ? btn('signOut', 'Sign out', 'line') : ''}`}
-  <p class="dim small">${APP.name} also works without an account and without internet. The online copy has your name, body weight, workouts and goals. It is stored with Google Firebase, and the person who runs ${APP.name} could see it.</p></main>`;
+  <p class="dim small">${APP.name} also works without an account and without internet. The online copy has your name, body weight, workouts and goals. It is stored with Google Firebase, and the person who runs ${APP.name} could see it. If you join the leaderboard, people with an account see your nickname, level and points of the week.</p></main>`;
 
 V.settings = () => {
   const s = data.settings, table = { ...E.T.steps[U()], ...(s.steps?.[U()] || {}) };
@@ -727,6 +751,7 @@ function render(keep = false) {
     order.slice(1, 3).forEach((k) => { const p = new Image(); p.crossOrigin = 'anonymous'; p.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${k}.svg`; });
     frameTimer = setInterval(() => { n = (n + 1) % 4; im.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${order[n]}.svg`; }, 650);
   }
+  if ($('#board')) loadBoard();
   if ($('.poster canvas')) poster($('.poster canvas'));
   drawRest();
 }
@@ -1103,6 +1128,14 @@ const A = {
   },
   dropGoal: async (d) => { if (await sheet('Remove this goal?', state.goalsDone[d.id] ? '<p class="dim">Its bonus XP is removed too.</p>' : '', [['', 'Keep it', 'big'], ['yes', 'Remove', 'line danger']])) { data.goals = data.goals.filter((g) => g.id !== d.id); changed(); render(true); } },
   // scores
+  boardTab: (d) => { boardTab = d.k; render(true); },
+  boardAgain: () => { world = { at: 0, busy: false }; $('#board').innerHTML = boardList(); loadBoard(true); },
+  boardJoin: async () => { const n = await askNickname('Join the leaderboard', 'Join'); if (n) setNickname(n); },
+  boardEdit: async () => {
+    const n = await askNickname('Your nickname', 'Save', [['leave', 'Leave the leaderboard', 'line danger']]);
+    if (n !== 'leave') { if (n) setNickname(n); return; }
+    setNickname(null); toast('You left the leaderboard.');
+  },
   shareScore: async () => {
     const code = 'IV1.' + btoa(unescape(encodeURIComponent(JSON.stringify({ i: (data.profile.id ||= uid()), n: data.profile.name || APP.noName, w: state.week.key, s: state.week.score, l: state.player.level }))));
     persist(); await shareText(code, 'Score code copied. Send it to your friend.');
@@ -1194,6 +1227,17 @@ function setTuning(t) {
   } catch { data.tuning = old; rebuild(); recalc(); render(true); toast('These values do not work. Nothing was changed.'); return false; }
 }
 function rebuildWith(d) { data = d; Object.assign(intro, { step: 'poster', goals: [], days: FIRST_DAYS, experience: 'noob', gear: [] }); rebuild(); changed(); stack = [{ name: 'home' }]; render(); warmImages(); }
+async function askNickname(title, yes, more = []) {
+  let n = '';
+  const v = await sheet(title, `<p class="dim small">Everyone with an account can see it, so avoid your full name.</p><label class="field">Nickname, 16 letters at most<input id="nick" maxlength="16" autocomplete="off" value="${esc(data.profile.board || nickname(data.profile.name))}"></label>`, [['yes', yes, 'big'], ...more, ['', 'Cancel', 'text']], () => { n = nickname($('#nick').value); return true; });
+  if (v === 'leave') return v;
+  if (v && !n) toast('Write a nickname with letters or numbers.');
+  return v ? n : null;
+}
+function setNickname(n) {
+  data.profile.board = n; persist(); world = { at: 0, busy: false }; render(true);
+  if (!n) cloud.sync().catch(() => {});
+}
 async function shareText(text, copied) {
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) return await navigator.share({ text });

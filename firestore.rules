@@ -1,0 +1,29 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Private copy: only its owner.
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+
+    // Leaderboard: everyone with an account can read it, each person writes only their own card.
+    match /board/{uid} {
+      allow read: if request.auth != null;
+      allow delete: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid && goodCard(request.resource.data);
+    }
+
+    // n: nickname, l: level, d: Monday of the week in days since 1970, r: d * 1000000 + score.
+    // Only this week, and 20000 points at most.
+    function goodCard(c) {
+      return c.keys().hasAll(['n', 'l', 'd', 'r']) && c.keys().hasOnly(['n', 'l', 'd', 'r'])
+        && c.n is string && c.n.size() >= 1 && c.n.size() <= 16
+        && c.l is int && c.l >= 1 && c.l <= 200
+        && c.d is int && c.r is int
+        && c.d * 86400000 >= request.time.toMillis() - 777600000
+        && c.d * 86400000 <= request.time.toMillis() + 86400000
+        && c.r >= c.d * 1000000 && c.r <= c.d * 1000000 + 20000;
+    }
+  }
+}

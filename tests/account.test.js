@@ -1,5 +1,5 @@
 // The account, against a small copy of Firebase made here: no internet, no real account.
-import { createAccount, merge, print as small, cut, same, FIREBASE } from '../js/account.js';
+import { createAccount, nickname, boardCard, merge, print as small, cut, same, FIREBASE } from '../js/account.js';
 let pass = 0, bad = 0;
 const ok = (v, name, info) => { if (v) pass++; else { bad++; print('FAIL ' + name + (info === undefined ? '' : ' ' + JSON.stringify(info))); } };
 globalThis.AbortController ||= class { abort() {} };
@@ -25,6 +25,8 @@ ok(same(small(D([{ id: 'a', end: 1, items: [] }])), small(D([{ items: [], end: 1
 { const d = D([], { profile: { name: 'Zoé 💪 日本' } }); for (const n of [1, 7, 50, 1e6]) ok(JSON.parse(cut(d, n).join('')).profile.name === 'Zoé 💪 日本', 'cut in pieces of ' + n); ok(/^[\x00-\x7e]*$/.test(cut(d).join('')), 'plain letters only'); ok(!('active' in JSON.parse(cut(d).join(''))), 'the workout in progress is not copied'); }
 
 // ---- a small Firebase
+let open = true; // the rules of the leaderboard are in place. good: the same checks as goodCard in firestore.rules
+const good = (f) => { const d = +f.d?.integerValue, r = +f.r?.integerValue, l = +f.l?.integerValue, n = f.n?.stringValue; return Object.keys(f).sort().join() === 'd,l,n,r' && n.length >= 1 && n.length <= 16 && l >= 1 && l <= 200 && d * 864e5 >= Date.now() - 7776e5 && d * 864e5 <= Date.now() + 864e5 && r >= d * 1e6 && r <= d * 1e6 + 20000; };
 const mails = [], users = new Map(), docs = new Map(); let clockN = 0, online = true, calls = [], before = null, revoked = new Set();
 const bodyOf = (b) => ({ ok: true, status: 200, json: async () => clone(b) }), err = (status, message, word) => ({ ok: false, status, json: async () => ({ error: { code: status, message, status: word } }) });
 async function web(url, o) {
@@ -40,10 +42,13 @@ async function web(url, o) {
   if (url.endsWith(':batchGet')) { if (!b.documents.every(mine)) return err(403, 'no', 'PERMISSION_DENIED'); return bodyOf(b.documents.map((n) => (docs.has(n) ? { found: { name: n, ...docs.get(n) } } : { missing: n }))); }
   if (url.endsWith(':commit')) {
     if (before) { const f = before; before = null; await f(); }
-    for (const w of b.writes) { const n = w.update?.name || w.delete, c = w.currentDocument, d = docs.get(n); if (!mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); if (c?.exists === false && d) return err(409, 'Document already exists: x', 'ALREADY_EXISTS'); if (c?.updateTime && d?.updateTime !== c.updateTime) return err(400, 'the stored version does not match', 'FAILED_PRECONDITION'); if (w.update?.fields.text?.stringValue.length > 1048000) return err(400, 'too big', 'INVALID_ARGUMENT'); }
+    for (const w of b.writes) { const n = w.update?.name || w.delete, c = w.currentDocument, d = docs.get(n); if (n.includes('/board/') ? !open || !n.endsWith('/board/' + uid) || (w.update && !good(w.update.fields)) : !mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); if (c?.exists === false && d) return err(409, 'Document already exists: x', 'ALREADY_EXISTS'); if (c?.updateTime && d?.updateTime !== c.updateTime) return err(400, 'the stored version does not match', 'FAILED_PRECONDITION'); if (w.update?.fields.text?.stringValue.length > 1048000) return err(400, 'too big', 'INVALID_ARGUMENT'); }
     clockN++; for (const w of b.writes) if (w.delete) docs.delete(w.delete); else docs.set(w.update.name, { fields: w.update.fields, updateTime: 't' + clockN });
     return bodyOf({});
   }
+  const top = (w) => [...docs].filter(([k, v]) => k.includes('/board/') && (w || []).every(({ fieldFilter: { op, value } }) => { const r = +v.fields.r.integerValue, x = +value.integerValue; return op === 'LESS_THAN' ? r < x : op === 'GREATER_THAN' ? r > x : r >= x; })).map(([name, v]) => ({ name, ...v })), closed = () => !open || !uid;
+  if (url.endsWith(':runQuery')) { const q = b.structuredQuery; if (closed()) return err(403, 'no', 'PERMISSION_DENIED'); const l = top(q.where.compositeFilter.filters).sort((x, y) => y.fields.r.integerValue - x.fields.r.integerValue).slice(0, q.limit); return bodyOf(l.length ? l.map((document) => ({ document })) : [{ readTime: 'now' }]); }
+  if (url.endsWith(':runAggregationQuery')) { const w = b.structuredAggregationQuery.structuredQuery.where; return closed() ? err(403, 'no', 'PERMISSION_DENIED') : bodyOf([{ result: { aggregateFields: { n: { integerValue: String(top(w && [w]).length) } } } }]); }
   const n = url.split('/v1/')[1]; if (!mine(n)) return err(403, 'no', 'PERMISSION_DENIED'); return docs.has(n) ? bodyOf({ name: n, ...docs.get(n) }) : err(404, `Document "${n}" not found.`, 'NOT_FOUND');
 }
 function phone(data, answer = 'both') {
@@ -83,6 +88,7 @@ revoked.add('u1'); const A3 = phone(clone(A.data)); A3.v = 6; A3.saved = A.saved
 // a phone that already has workouts
 for (const [answer, want] of [['both', true], ['online', false]]) { const C = phone(D([s('s50')], { v: 6 }), answer); C.v = 6; await C.cloud.signIn(EM, PW); ok(C.asked === 1 && ids(C.data).includes('s50') === want && ids(C.data).includes('s10'), 'two sets of workouts: ' + answer, ids(C.data)); if (want) { C.data.sessions = C.data.sessions.filter((x) => x.id !== 's50'); await C.cloud.sync(); } }
 { const C = phone(D([s('s50')], { v: 6 }), null); C.v = 6; const n = clockN; ok(await fails(() => C.cloud.signIn(EM, PW)) === 'CANCELLED' && !C.cloud.on && ids(C.data) === 's50' && C.saved === null && clockN === n, 'cancelled: nothing changed'); }
+{ const C = phone(D([s('s10')], { v: 6, profile: { name: 'old' } })); C.v = 6; await C.cloud.signIn(EM, PW); ok(!C.asked && C.data.profile.name === 'A' && C.data.sessions.length > 1, 'no question when every workout is already online', [C.asked, C.data.profile]); }
 // another person
 const O = phone(D([s('s70')])); await O.cloud.create('other@test.test', PW); ok(ids(O.data) === 's70' && [...docs.keys()].filter((k) => k.includes('users/u2')).length === 2, 'two people, two copies');
 // a big history: several pieces, then fewer
@@ -93,4 +99,22 @@ O2.data.sessions.length = 1; await O2.cloud.sync(); ok([...docs.keys()].filter((
 await O2.cloud.leave(); calls = []; O2.cloud.touch(); await O2.cloud.sync(); await fire(5000); ok(!calls.length && O2.data.sessions.length === 1 && O2.saved === null, 'signed out: data stays, nothing sent');
 ok(await fails(() => O.cloud.remove('wrong-password')) === 'INVALID_LOGIN_CREDENTIALS' && O.cloud.on, 'deleting needs the password'); await O.cloud.sync(); await O.cloud.remove(PW); ok(!O.cloud.on && !users.has('other@test.test') && ![...docs.keys()].some((k) => k.includes('users/u2')) && O.data.sessions.length === 1, 'account and copy deleted, data stays');
 ok([...docs.keys()].some((k) => k.includes('users/u1')), 'the other account is untouched'); ok(await fails(() => A.cloud.forgot('')) === 'MISSING_EMAIL' && await fails(() => A.cloud.forgot(EM)) === '' && mails.at(-1) === 'PASSWORD_RESET ' + EM, 'password reset');
+// ---- leaderboard
+ok(nickname('  Zoé <b>💪 the   Great One!! ') === 'Zoé b the Great' && nickname('<>') === '' && nickname(null) === '', 'nicknames', nickname('  Zoé <b>💪 the   Great One!! '));
+const monday = (ago = 0) => { const t = new Date(); t.setHours(0, 0, 0, 0); t.setDate(t.getDate() - (t.getDay() + 6) % 7 - 7 * ago); return +t; };
+{ const people = [];
+  for (const [n, score] of [['Ana', 300], ['Bo', 900], ['Cy', 0]]) { const p = phone(D([s('s1')])); p.card = null; p.app.card = () => p.card; await p.cloud.create(n + '@test.test', PW); p.card = boardCard(n, 4, monday(), score); await p.cloud.sync(); people.push(p); }
+  const [ana, bo, cy] = people, at = (b) => b.rows.map((r) => `${r.n}${r.me ? '*' : ''} ${r.s}`).join(); let b = await ana.cloud.board(monday());
+  ok(at(b) === 'Bo 900,Ana* 300,Cy 0' && b.all === 3 && b.place === null && b.rows[0].l === 4, 'sorted by score', b);
+  b = await cy.cloud.board(monday(), 1); ok(at(b) === 'Bo 900' && b.place === 3, 'my place when I am not in the list', b);
+  calls = []; await ana.cloud.sync(); ok(!calls.some((c) => c.includes('commit')), 'same score: nothing sent', calls);
+  ana.card = boardCard('Ana', 5, monday(), 1200); await ana.cloud.sync(); b = await bo.cloud.board(monday()); ok(at(b) === 'Ana 1200,Bo* 900,Cy 0' && b.all === 3, 'a new score takes the place of the old one', b);
+  ok((await bo.cloud.board(monday(-1))).rows.length === 0, 'next week starts empty');
+  ana.card = undefined; await ana.cloud.sync(); ok((await bo.cloud.board(monday())).all === 3, 'test mode changes nothing');
+  ana.card = null; await ana.cloud.sync(); ok(at(await bo.cloud.board(monday())) === 'Bo* 900,Cy 0', 'leaving removes the line');
+  bo.card = { ...boardCard('Bo', 4, monday(), 0), r: 9e15 }; await bo.cloud.sync(); ok(bo.cloud.status.state === 'ok' && at(await cy.cloud.board(monday())) === 'Bo 900,Cy* 0', 'an impossible score is refused, the copy of the data goes on');
+  ok(good(Object.fromEntries(Object.entries(boardCard('x'.repeat(40), 9999, monday(), 1e9)).map(([k, v]) => [k, typeof v === 'string' ? { stringValue: v } : { integerValue: String(v) }]))), 'cards always fit the rules');
+  ok(await fails(() => phone(D()).cloud.board(monday())) === 'SIGN_IN', 'needs an account');
+  open = false; ok(await fails(() => cy.cloud.board(monday())) === 'PERMISSION_DENIED', 'rules not in place yet'); cy.card = boardCard('Cy', 4, monday(), 50); cy.data.sessions.push(s('s2')); await cy.cloud.sync(); ok(cy.cloud.status.state === 'ok', 'and the copy still works'); await ana.cloud.remove(PW); ok(!ana.cloud.on, 'an account can still be deleted'); open = true;
+  await bo.cloud.remove(PW); ok(![...docs.keys()].some((k) => k.includes('/board/') && k.endsWith(bo.uid || 'u-none')) && at(await cy.cloud.board(monday())) === 'Cy* 0', 'deleting the account removes the line', at(await cy.cloud.board(monday()))); await cy.cloud.sync(); ok(at(await cy.cloud.board(monday())) === 'Cy* 50', 'published once the rules are there'); }
 print(`${pass} passed, ${bad} failed`);

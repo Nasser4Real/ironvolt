@@ -3,6 +3,9 @@
 //
 // Online, for each person: users/{uid} = { rev, parts, at } and users/{uid}/parts/{0, 1...} = { rev, text }, the data cut in pieces.
 // They are all written in one go, and only if nobody wrote in between. The Firestore rules let each person open only their own.
+//
+// The leaderboard, only for people who join it: board/{uid} = { n: nickname, l: level, d: Monday of the week in days since 1970, r: d * 1000000 + score }.
+// r sorts by week, then by score. Everyone with an account can read it. The rules are in firestore.rules: paste them in Firebase after a change.
 
 export const FIREBASE = { key: 'AIzaSyC4r2vugx547VqEcfA6wSj_glhTs6vOsLQ', project: 'volt-8949e' }; // public by design: it only says which project. The rules protect the data
 export const MAIL_FROM = `noreply@${FIREBASE.project}.firebaseapp.com`; // the sender of the confirmation and password emails
@@ -65,6 +68,12 @@ export function cut(data, size = PART) {
   return out;
 }
 
+// ---------- leaderboard ----------
+const WEEK = 1000000, MOST = 20000; // same numbers in firestore.rules
+export const nickname = (s) => String(s ?? '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 16).trim();
+const dayNumber = (monday) => { const t = new Date(monday); return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 864e5; };
+export const boardCard = (name, level, monday, score) => { const d = dayNumber(monday); return { n: nickname(name) || 'Player', l: Math.min(200, Math.max(1, Math.round(level))), d, r: d * WEEK + Math.min(MOST, Math.max(0, Math.round(score))) }; };
+
 // ---------- requests ----------
 const SAY = {
   EMAIL_EXISTS: 'This email already has an account. Sign in instead.', INVALID_EMAIL: 'This email address is not valid.', MISSING_EMAIL: 'Write your email first.', MISSING_PASSWORD: 'Write your password.',
@@ -76,6 +85,7 @@ const RACE = ['FAILED_PRECONDITION', 'ALREADY_EXISTS', 'ABORTED', 'NOT_FOUND'];
 const fail = (code, text) => Object.assign(new Error(text || SAY[code] || 'Something went wrong online. Try again.'), { code });
 
 // app: { read(): the data, or null when it must not be copied (test mode, first launch), apply(data): replaces it, check(data): validated and up to date, or throws,
+//        card(): the line of the leaderboard, null when not joined, undefined when it must not change,
 //        ask(mine, theirs): 'both' | 'online' | null, changed(): the status is different }
 // store: { get, set } for the account itself. web: fetch.
 export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 5000 }) {
@@ -150,7 +160,8 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
       if (!mine) next = theirs;                                            // first launch, or nothing to lose here
       else if (me.base) next = merge(me.base, mine, theirs);
       else {                                                               // first time this phone meets this account
-        const a = mine.sessions.length && theirs.sessions.length && !same(print(mine), print(theirs)) ? await app.ask(mine, theirs) : theirs.sessions.length || !mine.sessions.length ? 'online' : 'both';
+        const here = print(mine).sessions, there = print(theirs).sessions, extra = mine.sessions.some((x) => here[x.id] !== there[x.id]); // workouts that are not online yet
+        const a = extra && theirs.sessions.length ? await app.ask(mine, theirs) : theirs.sessions.length || !mine.sessions.length ? 'online' : 'both';
         if (!a || me !== owner) throw fail('CANCELLED', 'Cancelled. Nothing was changed.');
         next = a === 'both' ? merge(null, app.read() || mine, theirs, theirs.sessions.length ? 'theirs' : 'mine') : theirs;
       }
@@ -165,10 +176,22 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     if (me !== owner) return;
     me.rev = rev; me.base = p; me.at = Date.now(); await keep();
   }
+  // The line on the leaderboard follows each round. A problem here never stops the copy of the data.
+  const seat = () => `${ROOT}/board/${me.uid}`;
+  async function publish() {
+    const c = app.card?.(), owner = me;
+    if (c === undefined || (c ? me.card && same(c, me.card) : !me.card)) return;
+    const whole = (v) => ({ integerValue: String(v) });
+    await ask(`${API}:commit`, { auth: await fresh(), body: { writes: [c ? { update: { name: seat(), fields: { n: { stringValue: c.n }, l: whole(c.l), d: whole(c.d), r: whole(c.r) } } } : { delete: seat() }] } });
+    if (me === owner) { me.card = c; await keep(); }
+  }
+  const over = (r, op = 'GREATER_THAN_OR_EQUAL') => ({ fieldFilter: { field: { fieldPath: 'r' }, op, value: { integerValue: String(r) } } });
+  const count = async (where) => +(await ask(`${API}:runAggregationQuery`, { auth: await fresh(), body: { structuredAggregationQuery: { structuredQuery: { from: [{ collectionId: 'board' }], ...(where ? { where } : {}) }, aggregations: [{ alias: 'n', count: {} }] } } }))[0].result.aggregateFields.n.integerValue;
+
   async function run() {
     if (status.state !== 'busy') set('busy');
     for (let i = 0; ; i++) {
-      try { await round(); if (me && !me.verified) await confirmed().catch(() => {}); if (me) set('ok'); return true; } catch (e) {
+      try { await round(); if (me && !me.verified) await confirmed().catch(() => {}); if (me) await publish().catch(() => {}); if (me) set('ok'); return true; } catch (e) {
         if (!me) return false;
         if (RACE.includes(e.code) && i < 4) continue; // somebody wrote in between: start over with the new copy
         if (e.code === 'UNAUTHENTICATED' && i < 1) { token = null; continue; }
@@ -213,12 +236,21 @@ export function createAccount({ app, store, web = (...a) => fetch(...a), wait = 
     create: (email, password) => enter('signUp', email, password),
     signIn: (email, password) => enter('signInWithPassword', email, password),
     confirm: sendLink,
+    // The best of this week, how many people joined in all, and my place when I am not in the list.
+    async board(monday, most = 50) {
+      if (!me?.refresh) throw fail('SIGN_IN', 'Sign in first.');
+      const d = dayNumber(monday), uid = me.uid, mine = me.card?.d === d ? me.card : null;
+      const [list, all] = await Promise.all([ask(`${API}:runQuery`, { auth: await fresh(), body: { structuredQuery: { from: [{ collectionId: 'board' }], where: { compositeFilter: { op: 'AND', filters: [over(d * WEEK), over((d + 1) * WEEK, 'LESS_THAN')] } }, orderBy: [{ field: { fieldPath: 'r' }, direction: 'DESCENDING' }], limit: most } } }), count()]);
+      const rows = list.filter((x) => x.document).map(({ document: { name, fields: f } }) => ({ me: name.endsWith('/' + uid), n: nickname(f.n?.stringValue) || 'Player', l: +f.l?.integerValue || 1, s: +f.r.integerValue - d * WEEK }));
+      return { rows, all, place: mine && !rows.some((r) => r.me) ? await count(over(mine.r, 'GREATER_THAN')) + 1 : null };
+    },
     // Firebase gives the same answer when the email has no account, so nobody can find out who has one.
     async forgot(email) { if (!email.trim()) throw fail('MISSING_EMAIL'); await auth('sendOobCode', { requestType: 'PASSWORD_RESET', email: email.trim() }).catch((e) => { if (e.code !== 'EMAIL_NOT_FOUND') throw e; }); },
     // Removes the online copy, then the account. The data on the phone stays.
     async remove(password) {
       await busy?.catch(() => {});
       welcome(await auth('signInWithPassword', { email: me.email, password, returnSecureToken: true }));
+      await ask(`${API}:commit`, { auth: token, body: { writes: [{ delete: seat() }] } }).catch((e) => { if (e.code !== 'PERMISSION_DENIED' || me.card) throw e; }); // refused when the leaderboard is not open
       const t = await top();
       if (t) await ask(`${API}:commit`, { auth: token, body: { writes: [...Array.from({ length: t.parts }, (_, i) => ({ delete: part(i) })), { delete: home() }] } });
       await auth('delete', { idToken: token });

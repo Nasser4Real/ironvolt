@@ -24,6 +24,7 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 - `js/dev.js`: the Dev tab. It plays the animations and simulates events on a copy of the data. Hide it with `APP.dev` in `js/config.js`.
 - `js/store.js`: saving and backups
 - `js/account.js`: the optional account (Firebase project `volt-8949e`, email and password) and the online copy. Only the owner of an account can read it, by the Firestore rules. The key in this file is public by design
+- `firestore.rules`: who can read and write what online. Firebase does not read this file: after a change, paste it in Firestore > Rules
 - `js/body.js`: the body, one shape per muscle, for a man and a woman. Colors of the app: `THEMES` in `js/config.js`
 - `js/intro.js`: the first-launch poster and its two animations. Goals and suggested splits: `GOALS` in `js/config.js`
 - `js/cutscene.js`, `js/art.js`: animations and icons
