@@ -712,7 +712,13 @@ export function createEngine(overrides = {}, custom = []) {
   }
 
   // ---------- bosses ----------
-  const bossOf = (exId, type) => { const e = getEx(exId); return T.bosses.find((b) => (b.type ? b.type === type : b.category ? b.category === e.category : b.ids ? new RegExp(b.ids).test(exId) : b.main ? e.main.includes(b.main) : b.group ? e.muscles[b.group] >= 1 && !e.main.some((p) => PARTS[p]?.bar !== b.group) : true)); };
+  // The bosses of an exercise. Usually one. first: the body group of its first main muscle. Two entries with the same rule share their exercises: one of them is drawn each week (who in chooseBoss).
+  const bossesOf = (exId, type) => {
+    const e = getEx(exId), fits_ = (b) => (b.type ? b.type === type : b.category ? b.category === e.category : b.ids ? new RegExp(b.ids).test(exId) : b.main ? e.main.includes(b.main) : b.first ? PARTS[e.main[0]]?.bar === b.first : b.group ? e.muscles[b.group] >= 1 && !e.main.some((p) => PARTS[p]?.bar !== b.group) : true);
+    const rule = (b) => JSON.stringify([b.type, b.category, b.ids, b.main, b.first, b.group]), first = T.bosses.find(fits_);
+    return first ? T.bosses.filter((b) => rule(b) === rule(first)) : [];
+  };
+  const bossOf = (exId, type, who) => { const l = bossesOf(exId, type); return l.find((b) => b.id === who) || l[0]; };
   // Did the sets of this item reach the goal of the boss? Attempts are marked { boss: true }, except for a volume or cardio boss.
   function bossResult(item) {
     const g = item.boss, e = getEx(item.ex), sets = work(item), light = (x) => g.w == null || (e.type === 'assist' ? (x.w || 0) <= g.w + 0.01 : (x.w || 0) >= g.w - 0.01);
@@ -729,7 +735,7 @@ export function createEngine(overrides = {}, custom = []) {
   }
   // The exact goal today, from the last workouts. null if it cannot be set.
   function bossGoal(boss, data, state, now = Date.now()) {
-    const B = T.boss, S = data.settings, { ex: id, type } = boss, e = getEx(id), x = state.ex[id], lv = x?.notch || 0, hist = x?.history || [], who = bossOf(id, type);
+    const B = T.boss, S = data.settings, { ex: id, type } = boss, e = getEx(id), x = state.ex[id], lv = x?.notch || 0, hist = x?.history || [], who = bossOf(id, type, boss.who);
     if (!e || !who) return null;
     const out = { id: who.id, name: who.name, type, ex: id }, u = unitKg(S.unit), grid = step(e, 'any', S) * u, weighted = ['weight', 'assist', 'carry'].includes(e.type);
     if (type === 'harder') {
@@ -785,7 +791,8 @@ export function createEngine(overrides = {}, custom = []) {
     }
     if (!pool.length) return null;
     let at = seeded('boss' + weekKey(now))() * pool.reduce((a, [w]) => a + w, 0);
-    return (pool.find(([w]) => (at -= w) <= 0) || pool.at(-1))[1];
+    const it = (pool.find(([w]) => (at -= w) <= 0) || pool.at(-1))[1], l = bossesOf(it.ex, it.type);
+    return l.length > 1 ? { ...it, who: l[Math.floor(seeded('who' + weekKey(now))() * l.length)].id } : it;
   }
   // The boss of this workout, with its goal. due: day it is planned for. If the day was missed, the next workout with the exercise takes it.
   function bossFor(data, state, workoutId, due, now = Date.now()) {
@@ -914,5 +921,5 @@ export function createEngine(overrides = {}, custom = []) {
   }
 
   return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
-    strengthTier, nextVersion, programInfo, bossOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
+    strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

@@ -1174,7 +1174,7 @@ const A = {
     }
     if (d.id === 'beep') return beep();
     if (d.id === 'dive') return dive(() => {}, data.settings.sound);
-    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5', press: 'OVERHEAD PRESS 50 KG X 5', pull: 'PULL-UP 8 REPS', dip: 'DIP 12 REPS', row: 'BARBELL ROW 70 KG X 8', cardio: 'RUNNING 33 MIN' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
+    if (d.id.startsWith('bossintro:')) return bossIntro(d.id.slice(10), { goal: { squat: 'SQUAT 95 KG X 5', deadlift: 'DEADLIFT 140 KG X 5', bench: 'BENCH PRESS 80 KG X 5', press: 'OVERHEAD PRESS 50 KG X 5', pull: 'PULL-UP 8 REPS', dip: 'DIP 12 REPS', row: 'BARBELL ROW 70 KG X 8', cardio: 'RUNNING 33 MIN', arms: 'BICEP CURL 14 KG X 11', bravo: 'HAMMER CURL 16 KG X 10', strongbob: 'TRICEP PUSHDOWN 25 KG X 12', legs: 'HIP THRUST 80 KG X 11', stretch: 'HAMSTRING STRETCH 35 S', mewtwo: 'LEG CURL 40 KG X 13' }[d.id.slice(10)], sound: data.settings.sound }).catch((err) => { console.error(err); toast('The boss pictures could not be loaded.'); });
     if (d.id === 'weekbuild') return buildWeek(weekColors(), () => {}, data.settings.sound);
     if (d.id === 'arrow') { const t = dayOf(Date.now()); stack = [{ name: 'home' }]; data.seenDay = dayKey(Date.now()); arrowFrom = t ? t - 1 : 6; render(); return $('.board')?.scrollIntoView({ block: 'center' }); }
     const id = d.id.split(':')[1];

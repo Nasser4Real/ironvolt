@@ -7,7 +7,7 @@ import { WORLDS, canvas, chance, stamped } from './bossworlds.js';
 // One entry per boss. Places are counted on a 256 x 256 grid, whatever the size of the picture.
 // img: calm pose, and `-roar` for the war cry. feet: ground line. mid: centre. top: highest point, the title stays above it.
 // shadow: half the width of the round shadow. fine: large drawing without a regular pixel grid, with its own `-shade` silhouette.
-// fires: places that glow and throw sparks. fists: where the hands hit the chest in the war cry. eyes: places that glow, calm then war cry.
+// fires: places that glow and throw sparks. fists: where the blows land in the war cry, one after the other. hits: their colours, centre and edge. eyes: places that glow, calm then war cry.
 // title: the name on two lines, when it is long. march: number of steps when he comes in. grow: how much larger he gets in the big war cry. vents: places that blow smoke [x, y, direction x, y],
 // the first two also when he waits. halo: ring of light in the war cry [x, y, half width, half height].
 // hang: he hangs from chains, so he falls from above and swings. chains: [left, right, height of one link], repeated up to the top of the screen.
@@ -15,6 +15,11 @@ import { WORLDS, canvas, chance, stamped } from './bossworlds.js';
 // bursts: places that flash like gunfire in the war cry. cloud: a mushroom cloud rises behind him. glint: a light that runs over his glasses.
 // eclipse: [x, y, radius] of the black sun of the war cry. It stays behind him, and the sky turns red. slash: a sword cuts the screen before the flash.
 // night: the sky of the war cry, see NIGHTS. graves: a full moon rises over a graveyard, with lightning, bats, fog, and hands of bone that come out of the floor.
+// flip: a somersault in the air brings the boss in.
+// blink: he jumps through space, from place to place. rise: how far he goes up in the war cry. aura: colour of the light around him. orb: a ball of energy that grows there.
+// flies: a thing that floats next to him and turns around him in the war cry: its picture, and its place [x, y, width, height].
+// rubber: his body is elastic. He is pulled in, bounces, and stretches now and then while he waits.
+// stand: he waits on his hands and roars on his feet. The number is the distance between the feet of the two poses: he falls from one to the other, then jumps back.
 // world: a whole scenery for the war cry, see bossworlds.js.
 // hover: it floats, this far up and down. dash: it comes in by jumps from side to side, with a trail of lightning. arcs: electricity between two places [x, y, x, y], calm then war cry.
 // skulls: eyes that light up in turn when he waits. glow: colours of the eyes, centre and edge. ray: colour of the roar lines.
@@ -24,8 +29,8 @@ export const FIGHTERS = {
     paint: ['#fff6c2', '#ffe27a', '#ffc93d', '#ff9a4a', '#ff6b7d', '#ff3d8b', '#d42a86'] },
   deadlift: { name: 'RUST KING', line: 'RUST KING GRABS HIS CHAINS!', img: 'rustking', feet: 233, mid: 127, top: 4, shadow: 116, sound: 'king', world: 'forge', fine: true, fires: [[42, 222], [212, 222]],
     paint: ['#fff4d0', '#ffe08c', '#ffc04f', '#ff9430', '#e8662a', '#c24a22', '#93341c'] },
-  bench: { name: 'BENCH KONG', line: 'BENCH KONG BEATS HIS CHEST!', img: 'benchkong', feet: 234, mid: 130, top: 11, shadow: 112, sound: 'kong', world: 'jungle', fine: true, mouth: [121, 66],
-    fists: [[101, 101], [142, 101]], eyes: [[[82, 64], [97, 63]], [[114, 39], [128, 39]]],
+  bench: { name: 'BENCH KONG', line: 'BENCH KONG TAKES NEW YORK!', img: 'benchkong', feet: 240, mid: 130, top: 9, shadow: 106, sound: 'kong', world: 'newyork', fine: true, grow: 0.04, mouth: [118, 62],
+    fists: [[103, 98], [140, 98]], eyes: [[[101, 67], [114.5, 66]], [[112, 41], [124, 40]]],
     paint: ['#fffbe0', '#ffe98a', '#ffcf3f', '#ffa02e', '#f2553a', '#cf2b2f', '#8f1626'] },
   press: { name: 'SERGEANT MAJOR BARBELL', title: ['SERGEANT MAJOR', 'BARBELL'], line: 'THE SERGEANT CALLS FOR WAR!', img: 'sergeant', feet: 247, mid: 127, top: 11, shadow: 84, sound: 'sergeant', world: 'war', fine: true, march: 4, grow: 0.05,
     mouth: [119, 116], eyes: [[[115, 107], [124, 107]], [[115, 107], [124, 107]]], halo: [126.5, 40, 65, 22],
@@ -48,6 +53,24 @@ export const FIGHTERS = {
     arcs: [[[4, 174, 50, 113], [252, 178, 190, 106], [88, 108, 92, 146], [160, 100, 152, 140], [112, 138, 136, 155], [108, 164, 112, 186], [132, 160, 128, 188]],
       [[14, 58, 60, 88], [241, 50, 196, 84], [20, 70, 84, 120], [236, 62, 160, 112], [96, 82, 150, 78], [88, 108, 94, 146], [160, 100, 150, 142], [106, 140, 138, 156], [104, 160, 112, 186], [140, 160, 128, 188], [60, 124, 28, 160], [194, 120, 228, 162]]],
     paint: ['#fffff0', '#fff8ae', '#ffee4c', '#ffd21f', '#e0a21c', '#5573d8', '#2c3f9c'] },
+  arms: { name: 'QUAGMIRE', line: 'HE ONLY TRAINED ONE ARM!', img: 'quagmire', feet: 241, mid: 112, top: 38, shadow: 82, sound: 'quagmire', world: 'street', fine: true, march: 3, grow: 0.06, reps: 330, mouth: [128, 84],
+    halo: [76, 112, 42, 26], vents: [[149, 64, 0.7, -1], [112, 54, -0.7, -1]],
+    paint: ['#fffdf2', '#ffe9c4', '#ffc98f', '#ff9a63', '#f2603f', '#5f93ab', '#33566f'] },
+  bravo: { name: 'JOHNNY BRAVO', line: 'JOHNNY STRIKES A POSE!', img: 'bravo', feet: 247, mid: 128, top: 21, shadow: 92, sound: 'bravo', world: 'show', fine: true, march: 2, grow: 0.06, reps: 290, mouth: [113, 81],
+    glint: [[101, 69], [119, 68]],
+    paint: ['#fffbe0', '#ffec9a', '#ffd43c', '#f7a823', '#ff5fa8', '#cf2f8a', '#66206f'] },
+  strongbob: { name: 'STRONGBOB', line: 'HE ALWAYS SKIPS LEG DAY!', img: 'strongbob', feet: 230, mid: 128, top: 33, shadow: 96, sound: 'strongbob', world: 'sea', fine: true, march: 3, grow: 0.06, stand: 79, mouth: [123, 160],
+    glint: [[118, 80], [132, 80]],
+    paint: ['#fffde0', '#fff59a', '#ffe52e', '#ffc21f', '#f26a5e', '#c93a48', '#7a1f38'] },
+  legs: { name: 'CHUN-LEGS', line: 'SHE NEVER SKIPS LEG DAY!', img: 'chunlegs', feet: 231, mid: 126, top: 30, shadow: 66, sound: 'chun', world: 'lanterns', fine: true, flip: true, grow: 0.06, mouth: [189, 79],
+    fists: [[36, 98], [22, 146], [34, 186]], hits: ['214,248,255', '70,165,255'], ray: '150,225,255',
+    paint: ['#ffffff', '#dff6ff', '#9ee0ff', '#4fb3f5', '#2f7fdc', '#f0b93a', '#a8701c'] },
+  stretch: { name: 'STRETCH THE DOG', title: ['STRETCH', 'THE DOG'], line: 'HE BENDS. HE NEVER BREAKS!', img: 'stretch', feet: 216, mid: 127, top: 20, shadow: 64, sound: 'rubber', world: 'meadow', fine: true, rubber: true, grow: 0.06, mouth: [120, 94],
+    ray: '255,240,150',
+    paint: ['#fffef0', '#fff3b0', '#ffe169', '#ffc62e', '#f7a01f', '#d9731a', '#8a3f14'] },
+  mewtwo: { name: 'MEWTWO-PLATE', line: 'MIND-MUSCLE CONNECTION ON!', img: 'mewtwo', feet: 246, mid: 130, top: 4, shadow: 76, sound: 'mind', world: 'mind', fine: true, blink: true, rise: 9, grow: 0.03, mouth: [108, 70],
+    aura: '#b46cff', orb: [44, 112], flies: ['mewtwo-bar', 145.92, 11.78, 104.19, 62.46], eyes: [[[94.5, 65.5, 5], [117, 62, 7]], [[94.5, 65.5, 6], [117, 62, 10]]], glow: ['235,170,255', '150,50,255'], ray: '214,160,255',
+    paint: ['#ffffff', '#f3e6ff', '#ddc2ff', '#be93f5', '#9a62dd', '#6f3db5', '#3f2076'] },
 };
 // The skies that replace the sunset in the war cry. city: buildings and their windows, none over a graveyard. grid: the neon ground.
 const NIGHTS = {
@@ -78,11 +101,11 @@ const VOICES = {
     cry: (play, len, big) => { play('roar', 0, len, big ? 1.1 : 0.85, 'king'); play('chain', 0, big ? 0.5 : 0.25, 0.8); if (big) { play('clang', 0, 1.1); play('stomp', 0, 0.9); play('zap', 0.12, 1.05, 1); play('pour', 0.3, 2, 0.9); play('gears', 0.1, 7, 0.8); } },
     idle: (play) => { play('breath'); play('chain', 0.5, 0.35, 0.35); play('zap', 1.2, 0.16, 0.3); play('pour', 0.3, 3, 0.45); play('gears', 1.5, 6, 0.4); },
   },
-  kong: { // he walks on his fists, lands on both, and drums on his chest
+  kong: { // he walks on his fists, lands on both, and drums on his chest. Planes, guns and taxis answer
     enter: (play, len) => { play('menace', 0, len); play('stomp', 0.2, 0.4); play('stomp', 0.5, 0.55); }, land: (play) => { play('stomp', 0, 1); play('stomp', 0.13, 0.5); },
     flash: (play) => { play('impact'); play('hoot', 0.02, 0.17, 0.9); },
-    cry: (play, len, big) => { play('roar', 0, len, big ? 1.5 : 1.15, 'kong', BEAT / 1000); for (let i = 0; i < (big ? 10 : 4); i++) play('drum', i * BEAT / 1000, big ? 1.7 : 1.4, i % 2 ? 0.45 : -0.45); if (big) { play('stomp', 0, 0.9); play('thunder', 0.05, 0.8); play('jungle', 0.5, 1.6, 0.8); } },
-    idle: (play) => { play('breath'); play('jungle', 0.2, 3.2, 0.6); play('thunder', 2.6, 0.3); play('hoot', 1.5, 0.16, 0.3); play('hoot', 1.75, 0.22, 0.4); },
+    cry: (play, len, big) => { play('roar', 0, len, big ? 1.5 : 1.15, 'kong', BEAT / 1000); for (let i = 0; i < (big ? 10 : 4); i++) play('drum', i * BEAT / 1000, big ? 1.7 : 1.4, i % 2 ? 0.45 : -0.45); if (big) { play('stomp', 0, 0.9); play('planes', 0.2, 2.4, 1); play('gun', 0.5, 6, 0.5); play('gun', 1.35, 8, 0.6); play('horn', 0.95, 0.6, -0.6); play('horn', 1.5, 0.7, 0.6); } },
+    idle: (play) => { play('breath'); play('planes', 0.2, 3.4, 0.45); play('gun', 2.5, 5, 0.16); play('horn', 0.7, 0.2, 0.7); play('horn', 3.2, 0.16, -0.7); play('hoot', 1.5, 0.16, 0.3); play('hoot', 1.75, 0.22, 0.4); },
   },
   reaper: { // chains that run through a ring, a death bell, a ghost that wails, skulls that clack their teeth
     enter: (play, len) => { play('menace', 0, len); play('chain', 0, 0.8, 1.4); play('wail', 0.1, 1, 0.45); },
@@ -126,6 +149,67 @@ const VOICES = {
     },
     idle: (play) => { for (let i = 0; i < 5; i++) play('beep', i * 0.912, 1); play('hum', 0, 4.2, 0.7); play('zap', 1.3, 0.14, 0.3); play('zap', 3.2, 0.2, 0.35); play('thunder', 2.5, 0.3); },
   },
+  quagmire: { // bare feet on the floor, an arm that creaks like a balloon, a man who shouts, and neighbours who wake up
+    enter: (play, len) => { play('menace', 0, len); for (const at of [0.267, 0.533]) play('stomp', at, 0.6); },
+    land: (play) => { play('stomp', 0, 1.1); play('swell', 0.1, 0.4, 0.7); },
+    flash: (play) => { play('impact'); play('swell', 0.02, 0.2, 0.8); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.15 : 0.95, 'quagmire'); play('swell', 0, big ? 0.5 : 0.35, 1);
+      if (big) { play('stomp', 0, 0.9); for (let i = 1; i < 4; i++) { play('swell', i * 0.33 + 0.08, 0.2, 0.9); play('clang', i * 0.33 + 0.1, 0.5); } play('caralarm', 0.5, 1.7, 1); play('bark', 0.9, 1); play('bark', 1.15, 0.9); play('bark', 1.6, 0.8); }
+    },
+    idle: (play) => { play('breath'); play('crickets', 0.4, 3.6, 1); play('bark', 1.5, 0.4); play('bark', 1.72, 0.35); play('planes', 0.6, 3.2, 0.45); play('clang', 2.9, 0.22); },
+  },
+  bravo: { // arms that cut the air at each pose, a crowd that screams, and the band that keeps playing
+    enter: (play, len) => { play('menace', 0, len); for (const at of [0.1, 0.4]) { play('whip', at, 0.7, at < 0.2 ? 0.5 : -0.3); play('stomp', at + 0.28, 0.6); } },
+    land: (play) => { play('stomp', 0, 1.1); play('whip', 0.12, 0.8); play('snap', 0.3, 1); },
+    flash: (play) => { play('impact'); play('whip', 0.02, 1); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.1 : 0.9, 'bravo'); play('whip', 0, 1, -0.4);
+      if (big) { play('stomp', 0, 0.9); for (let i = 1; i < 5; i++) { play('whip', i * 0.29 + 0.05, 1, i % 2 ? 0.5 : -0.5); play('drum', i * 0.29 + 0.09, 0.7); } play('cheer', 0.3, 2.2, 1); }
+    },
+    idle: (play) => { play('glint', 0, 1); play('groove', 0, 8, 1); play('cheer', 1.2, 2, 0.28); play('whip', 2.85, 0.35, 0.4); },
+  },
+  strongbob: { // two heavy fists that walk, a nasal scream full of bubbles, and a tune of sailors
+    enter: (play, len) => { play('menace', 0, len); for (const at of [0.267, 0.533]) { play('stomp', at, 0.8); play('bubbles', at, 0.3, 0.7); } },
+    land: (play) => { play('stomp', 0, 1.2); play('bubbles', 0.05, 0.6, 1); },
+    flash: (play) => { play('impact'); play('swell', 0.02, 0.2, 0.8); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.15 : 0.95, 'strongbob'); play('swell', 0, 0.3, 0.9); play('stomp', 0.17, 0.9); play('bubbles', 0.1, big ? 2.2 : 0.6, 1);
+      if (big) for (let i = 1; i < 5; i++) play('swell', i * 0.27 + 0.06, 0.18, 0.8);
+      play('stomp', len - (big ? 0.2 : 0.02), 0.7);
+    },
+    idle: (play) => { play('glint', 0, 1); play('shanty', 0.1, 1); play('bubbles', 0.6, 2.8, 0.5); },
+  },
+  chun: { // a jump that cuts the air, a storm of kicks, a gong, fireworks, and strings that are plucked
+    enter: (play, len) => { play('menace', 0, len); for (const at of [0.08, 0.34, 0.56]) play('whip', at, 0.6, 0.5 - at); },
+    land: (play) => { play('stomp', 0, 0.8); play('whip', 0.08, 0.7); },
+    flash: (play) => { play('impact'); play('gong', 0, 1); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.1 : 0.9, 'chun', BEAT / 1000); for (let i = 0; i < (big ? 10 : 4); i++) { play('whip', i * BEAT / 1000, 0.6, -0.5); play('drum', i * BEAT / 1000 + 0.03, big ? 1.2 : 1, -0.4); }
+      if (big) { play('gong', 0, 1); play('stomp', 0, 0.8); play('flak', 0.5, 6, 0.6); }
+    },
+    idle: (play) => { play('zither', 0.1, 1); play('flak', 0.9, 3, 0.3); play('flak', 2.7, 2, 0.25); play('gong', 3.2, 0.2); },
+  },
+  rubber: { // a band that is pulled and let go, a happy dog, and a small tune while he waits
+    enter: (play, len) => { play('menace', 0, len); play('pull', 0, 0.75, 1); },
+    land: (play) => { play('stomp', 0, 0.6); play('boing', 0.02, 1.1); },
+    flash: (play) => { play('impact'); play('snap', 0, 1); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1.1 : 0.9, 'dog'); play('boing', 0, big ? 1.2 : 0.9, 1.3);
+      if (big) { play('stomp', 0, 0.7); for (const [at, high] of [[0.34, 1], [0.62, 1.5], [0.9, 1.15]]) play('boing', at, 0.7, high); play('woof', 1.05, 1); play('woof', 1.24, 1); }
+    },
+    idle: (play) => { play('strum', 0.1, 1); play('pull', PULL[0] / 1000, (PULL[1] - PULL[0]) / 1000, 0.5); play('boing', PULL[1] / 1000, 0.6); play('woof', 3.3, 0.35); },
+  },
+  mind: { // jumps through space, a wave that bends the air, voices from nowhere, and iron that obeys
+    enter: (play, len) => { play('menace', 0, len); for (const at of [0, 0.267, 0.533]) play('blink', at, 1, at === 0.267 ? 0.5 : at ? 0 : -0.5); },
+    land: (play) => { play('stomp', 0, 0.5); play('clang', 0.05, 0.6); },
+    flash: (play) => { play('impact'); play('pulse', 0, 1); },
+    cry: (play, len, big) => {
+      play('roar', 0, len, big ? 1 : 0.85, 'mind'); play('mind', 0, len + 0.2, big ? 1 : 0.7); play('pulse', 0, big ? 1.2 : 0.8);
+      if (big) { play('choir', 0, 1.6, 0.8); play('stomp', 0, 0.8); for (const at of [0.3, 0.6, 0.9]) play('whip', at, 0.5, at === 0.6 ? -0.6 : 0.6); play('pulse', 1.2, 0.8); }
+    },
+    idle: (play) => { play('mind', 0.2, 2.4, 0.3); for (const at of [PULL[0], (PULL[0] + PULL[1]) / 2]) { play('pulse', at / 1000, 0.3); play('clang', at / 1000 + 0.62, 0.22); } },
+  },
   sergeant: { // a war machine: boots in step, a drill whistle, a siren, and steam under pressure
     enter: (play, len) => { play('menace', 0, len); for (let i = 1; i < 4; i++) { play('stomp', i * 0.2, 0.6); play('servo', i * 0.2 - 0.12, 0.12, 0.6); } },
     land: (play) => { play('stomp', 0, 1.1); play('clang', 0.02, 0.8); play('chain', 0.08, 0.3, 0.7); play('snare', 0.16, 0.4, 0.7); },
@@ -141,7 +225,7 @@ const VOICES = {
 
 // When things happen, in ms.
 const T = { open: 450, jolt: [900, 1250], go: 1500, gone: 2750, shade: 2350, land: 3150, flash: 3750, roar1: 3950, calm1: 4550, roar2: 4850, calm2: 6150, talk: 6250 };
-const LETTER = { gap: (name) => Math.min(55, 720 / name.length), fall: 220 }, TYPE = 32, BREATH = 4560; // title, text box, time between two heavy breaths
+const LETTER = { gap: (name) => Math.min(55, 720 / name.length), fall: 220 }, TYPE = 32, BREATH = 4560, PULL = [900, 2300]; // title, text box, time between two heavy breaths
 const ROOM = { // where each cut-out sits in the drawing (2000 x 1000), and how far the room had already moved in it
   room0l: [6, 71, 0], room0r: [1229, 86, 0], room1l: [0, 53, 0], room1r: [1240, 69, 0],
   room2l: [0, 52, -161], room2r: [1270, 69, 164], room3l: [0, 90, -356], room3r: [1443, 70, 361],
@@ -149,7 +233,7 @@ const ROOM = { // where each cut-out sits in the drawing (2000 x 1000), and how 
 const FLOOR = { back: 503, feet: 800, front: 983 };
 
 // A 5 x 7 pixel alphabet, drawn for this app. Each row is 5 bits.
-const FONT = Object.fromEntries(`A 0E11111F111111|B 1E11111E11111E|C 0E11101010110E|D 1E11111111111E|E 1F10101E10101F|F 1F10101E101010|G 0E11101711110F|H 1111111F111111|I 0E04040404040E|J 0702020202120C|K 11121418141211|L 1010101010101F|M 111B1515111111|N 11191513111111|O 0E11111111110E|P 1E11111E101010|Q 0E11111115120D|R 1E11111E141211|S 0F10100E01011E|T 1F040404040404|U 1111111111110E|V 11111111110A04|W 11111115151B11|X 11110A040A1111|Y 11110A04040404|Z 1F01020408101F|0 0E11131519110E|1 040C040404040E|2 0E11010204081F|3 1F02040201110E|4 02060A121F0202|5 1F101E0101110E|6 0608101E11110E|7 1F010204080808|8 0E11110E11110E|9 0E11110F01020C|! 04040404040004|? 0E110102040004|. 00000000000C0C|, 0000000C0C0408|' 0C040800000000|- 0000001F000000|+ 0004041F040400|: 000C0C000C0C00`
+const FONT = Object.fromEntries(`A 0E11111F111111|B 1E11111E11111E|C 0E11101010110E|D 1E11111111111E|E 1F10101E10101F|F 1F10101E101010|G 0E11101711110F|H 1111111F111111|I 0E04040404040E|J 0702020202120C|K 11121418141211|L 1010101010101F|M 111B1515111111|N 11191513111111|O 0E11111111110E|P 1E11111E101010|Q 0E11111115120D|R 1E11111E141211|S 0F10100E01011E|T 1F040404040404|U 1111111111110E|V 11111111110A04|W 11111115151B11|X 11110A040A1111|Y 11110A04040404|Z 1F01020408101F|0 0E11131519110E|1 040C040404040E|2 0E11010204081F|3 1F02040201110E|4 02060A121F0202|5 1F101E0101110E|6 0608101E11110E|7 1F010204080808|8 0E11110E11110E|9 0E11110F01020C|! 04040404040004|? 0E110102040004|. 00000000000C0C|, 0000000C0C0408|' 0C040800000000|- 0000000E000000|+ 0004041F040400|: 000C0C000C0C00`
   .split('|').map((s) => [s[0], s.slice(2).match(/../g).map((x) => parseInt(x, 16))]));
 function letter(c, ch, x, y, s, paint) {
   const g = FONT[ch];
@@ -275,12 +359,14 @@ export async function bossIntro(id, opt = {}) {
   el.setAttribute('aria-label', `Boss fight. ${who.name}. ${opt.goal || ''}. Tap to fight.`);
   el.innerHTML = '<canvas></canvas>';
   document.body.append(el); el.focus({ preventScroll: true });
-  const shade = who.fine ? `${who.img}-shade` : who.img, names = [...new Set([who.img, `${who.img}-roar`, shade, 'floor', ...Object.keys(ROOM)])];
+  const thing = who.flies?.[0], shade = who.fine ? `${who.img}-shade` : who.img, names = [...new Set([who.img, `${who.img}-roar`, shade, 'floor', ...(thing ? [thing] : []), ...Object.keys(ROOM)])];
   let list;
   try { list = await Promise.all(names.map(load)); } catch (err) { el.remove(); throw err; }
   const pic = Object.fromEntries(names.map((n, i) => [n, list[i]]));
   const calm = breaths(pic[who.img], who.feet, who.hang || who.hover ? [0] : [0, 1, 2, 3], null, who.hold), loud = breaths(pic[`${who.img}-roar`], who.feet, who.hang || who.hover ? [0] : [0, 1], null, who.hold);
   const dark = breaths(pic[shade], who.feet, [0], '#0b0418'), white = breaths(pic[shade], who.feet, [0], '#ffffff');
+  const light = who.aura && breaths(pic[shade], who.feet, [0], who.aura), night = thing && Object.assign(canvas(pic[thing].width, pic[thing].height), { tint: '#0b0418' });
+  if (night) { const g = night.getContext('2d'); g.drawImage(pic[thing], 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = night.tint; g.fillRect(0, 0, night.width, night.height); }
   const cv = el.firstChild, c = cv.getContext('2d');
   let smoke = null, w, h, dpr, back, m; // m: measures that depend on the screen
   function fit() {
@@ -380,7 +466,7 @@ export async function bossIntro(id, opt = {}) {
 
       // The boss.
       if (t >= T.shade) {
-        const near = clamp((t - T.shade) / (T.land - T.shade)), come = out(near), falls = who.hang || who.drop, x0 = w / 2 + (falls ? 0 : who.dash ? dashAt(near) * w : (1 - come) * (w / 2 + 130 * m.px));
+        const near = clamp((t - T.shade) / (T.land - T.shade)), come = out(near), falls = who.hang || who.drop, part = Math.min(2, Math.floor(near * 3)), x0 = w / 2 + (falls ? 0 : who.blink ? [-0.27, 0.25, 0][part] * m.wide : who.dash ? dashAt(near) * w : (1 - come) * (w / 2 + 130 * m.px));
         const rest = Math.max(0, t - T.land); // hanging: the chains stop the fall, then he swings
         const fall = !falls ? 0 : -(1 - near * near) * m.ground * 1.05 + (!who.hang ? 0 : Math.exp(-rest / 300) * Math.sin(rest / 60) * 9 * m.px);
         const swing = who.hang ? (0.02 * Math.sin(t / 820) + 0.05 * Math.sin(rest / 260) * Math.exp(-rest / 700)) * (rest ? 1 : 0.3) : 0;
@@ -390,27 +476,36 @@ export async function bossIntro(id, opt = {}) {
         const s = m.px * size, hit = roaring && who.fists ? Math.floor((t - (big ? T.roar2 : T.roar1)) / BEAT) : -1; // which blow on the chest
         const shiver = hit >= 0 ? (hit % 2 ? 2.2 : -2.2) : roaring ? (beat % 2 ? 1 : -1) : 0;
         world('floor', t, hz);
+        const [wide, high] = who.rubber ? rubber(t, near, roaring, big) : [1, 1];
         // Round black shadow on the floor, in the same big pixels.
         c.fillStyle = 'rgba(4,2,10,.62)';
-        const rx = who.shadow * (falls ? near : 1), ry = 12, under = x0 - swing * m.ground;
+        const turn = who.stand && roaring ? who.stand * Math.max(1 - clamp((t - (big ? T.roar2 : T.roar1)) / 170) ** 2, 1 - clamp(((big ? T.calm2 : T.calm1) - t) / 150) ** 2) : 0; // from his hands to his feet, and back
+        const rose = who.rise && roaring ? who.rise * out((t - (big ? T.roar2 : T.roar1)) / 220) * (1 - inout((t - (big ? T.calm2 : T.calm1) + 220) / 220)) : 0, thin = who.blink && t < T.land ? Math.min(1, (near * 3 - part) / 0.3, part < 2 ? (1 - near * 3 + part) / 0.25 : 1) : 1;
+        const rx = who.shadow * wide * (1 - rose / 60) * Math.max(0.1, thin) * (falls ? near : who.stand && roaring ? 0.55 + 0.45 * turn / who.stand : 1), ry = 12, under = x0 - swing * m.ground;
         for (let y = -ry; y <= ry; y++) { const half = Math.round(rx * Math.sqrt(1 - (y / (ry + 0.5)) ** 2)); c.fillRect(under - half * s, m.ground + (y - 2) * s, half * 2 * s, s + 0.4); }
         if (who.graves && t >= T.roar2) { fog(t, s, false); hands(t, s, false); }
         if (big) rays(t);
+        if (thing) flying(t, near, big, s, false);
         c.save(); if (falls) { c.translate(x0, 0); c.rotate(swing); c.translate(-x0, fall); }
+        if (who.flip && t < T.land) { const cy = m.ground - 100 * m.px; c.translate(x0, cy - Math.sin(near * Math.PI) * 70 * m.px); c.rotate((1 - near) * Math.PI * 2); c.translate(-x0, -cy); }
+        if (rose) c.translate(0, -rose * m.px);
+        if (thin < 1) { c.translate(x0, m.ground - 110 * m.px); c.scale(Math.max(0.02, thin), 1 + (1 - thin) * 0.5); c.translate(-x0, 110 * m.px - m.ground); }
+        if (who.rubber) { c.translate(x0, m.ground); c.scale(wide, high); c.translate(-x0, -m.ground); }
         if (who.hover) c.translate(0, Math.sin((t - T.land) / 520) * who.hover * m.px);
         const lift = who.hang || who.hover || t < T.roar1 ? 0 : roaring ? (beat % 3 === 0 ? 1 : 0) : [0, 0, 1, 2, 3, 3, 2, 1][Math.floor(t / 190) % 8];
         const since = t - T.roar2, up = roaring && !(who.reps && big && since > who.reps && since % who.reps < who.reps * 0.3); // top or bottom of a repetition
         if (who.eclipse && t >= T.roar1 && !up) eclipse(t, s);
         const hop = who.hang || who.hover ? 0 : t >= T.land && t < T.land + 200 ? Math.sin((t - T.land) / 200 * Math.PI) * 5 * m.px : who.march && t < T.land ? Math.abs(Math.sin((t - T.shade) / (T.land - T.shade) * who.march * Math.PI)) * 7 * m.px : 0;
-        const body = (set, a = 1, off = 0) => { c.globalAlpha = a; c.imageSmoothingEnabled = !!who.fine; c.drawImage(set[lift], x0 + (off - who.mid + shiver) * s, m.ground - (who.feet + 6) * s - hop, 256 * s, 262 * s); if (who.chains) chains(set[0], x0 + (off - who.mid + shiver) * s, m.ground - who.feet * s, s, fall); c.imageSmoothingEnabled = false; c.globalAlpha = 1; };
+        const body = (set, a = 1, off = 0) => { c.globalAlpha = a; c.imageSmoothingEnabled = !!who.fine; c.drawImage(set[lift], x0 + (off - who.mid + shiver) * s, m.ground - (who.feet + 6 + turn) * s - hop, 256 * s, 262 * s); if (who.chains) chains(set[0], x0 + (off - who.mid + shiver) * s, m.ground - who.feet * s, s, fall); c.imageSmoothingEnabled = false; c.globalAlpha = 1; };
         if (t < T.flash) {
           if (who.dash) { if (near < 0.97) { for (let k = 3; k; k--) body(dark, 0.3 - k * 0.07, (dashAt(near - k * 0.03) - dashAt(near)) * w / s); trail(near, s); } }
-          else if (come < 0.97 && !falls) { body(dark, 0.16, 46 * (1 - come) + 14); body(dark, 0.3, 24 * (1 - come) + 7); }
-          body(dark);
+          else if (come < 0.97 && !falls && !who.blink) { body(dark, 0.16, 46 * (1 - come) + 14); body(dark, 0.3, 24 * (1 - come) + 7); }
+          body(dark); if (light && thin < 1) body(light, 1 - thin);
         } else if (t < T.roar1) { body(calm); body(white, 1 - clamp((t - T.flash) / (T.roar1 - T.flash))); }
-        else body(up ? loud : calm);
+        else { if (light) aura(t, s, shiver, roaring); body(up ? loud : calm); }
         if (who.fires && t >= T.flash) fires(t, s, roaring);
         if (who.vents && t >= T.roar1) vents(t, s, shiver, roaring);
+        if (who.orb && roaring) orb((t - (big ? T.roar2 : T.roar1)) / (big ? T.calm2 - T.roar2 : T.calm1 - T.roar1), t, s, shiver);
         if (who.halo && roaring) halo(t - (big ? T.roar2 : T.roar1), s, shiver);
         if (who.eyes && t >= T.flash) eyes(t, s, shiver, lift, roaring);
         if (who.arcs && t >= T.flash) arcs(t, s, shiver, roaring);
@@ -420,6 +515,7 @@ export async function bossIntro(id, opt = {}) {
         if (who.glint && t >= T.talk) glint((t - T.talk) % BREATH, s, lift);
         if (who.skulls && t >= T.roar1) { spirits(t, s, roaring); if (!roaring) skulls(t, s); }
         c.restore();
+        if (thing) flying(t, near, big, s, true);
         if (who.graves && t >= T.roar2) { hands(t, s, true); fog(t, s, true); }
         world('front', t, hz);
       }
@@ -434,6 +530,37 @@ export async function bossIntro(id, opt = {}) {
       if (!still && t >= T.flash - 60 && t < T.roar1) { c.fillStyle = `rgba(255,255,255,${0.9 * (1 - Math.abs(t - T.flash) / 200)})`; if (Math.abs(t - T.flash) < 200) c.fillRect(0, 0, w, h); }
       // Opening: black bars slide apart, one to the left, the next to the right.
       if (t < T.open) { const n = 12, bh = Math.ceil(h / n), k = inout(t / T.open); c.fillStyle = '#000'; for (let i = 0; i < n; i++) c.fillRect(i % 2 ? k * w : -k * w, i * bh, w, bh + 1); }
+    }
+    // The thing that obeys him: it floats, is lifted twice while he waits, and flies around him in the war cry. front: is it before him or behind him now?
+    function flying(t, near, big, s, front) {
+      const [, fx, fy, fw, fh] = who.flies, p = big ? (t - T.roar2) / (T.calm2 - T.roar2) : 0, far = big ? inout(p / 0.18) * (1 - inout((p - 0.78) / 0.22)) : 0, a = -0.7 + inout(p) * Math.PI * 4, depth = Math.sin(a) * far;
+      if (front !== depth >= 0) return;
+      const idle = (t - T.talk) % BREATH, rep = t >= T.talk && idle > PULL[0] && idle < PULL[1] ? Math.sin((idle - PULL[0]) / (PULL[1] - PULL[0]) * Math.PI * 2) ** 2 : 0, home = [fx + fw / 2, fy + fh / 2 + Math.sin(t / 520) * 3 - rep * 11];
+      const x = home[0] + (who.mid + Math.cos(a) * 98 - home[0]) * far, y = home[1] + (112 + Math.sin(a) * 34 - home[1]) * far - (t < T.land ? (1 - out(near)) * 230 : 0), z = s * (1 + depth * 0.3);
+      c.save(); c.translate(w / 2 + (x - who.mid) * s, m.ground + (y - who.feet) * s); c.rotate(Math.sin(t / 900) * 0.07 + (big ? inout(p) * Math.PI * 4 : 0)); c.imageSmoothingEnabled = true;
+      c.drawImage(t < T.flash ? night : pic[thing], -fw / 2 * z, -fh / 2 * z, fw * z, fh * z); c.restore();
+    }
+    // Light that burns around his body.
+    function aura(t, s, lean, hot) {
+      const cx = w / 2 + lean * s, cy = m.ground - 105 * s;
+      for (let k = hot ? 3 : 1; k; k--) { const z = 1 + (hot ? 0.022 : 0.012) * k + 0.01 * Math.sin(t / (hot ? 45 : 300) + k * 2); c.save(); c.translate(cx, cy); c.scale(z * (hot ? 1.01 : 1), z); c.translate(-cx, -cy); c.globalAlpha = hot ? 0.5 / k : 0.22 + 0.1 * Math.sin(t / 420); c.drawImage(light[0], cx - who.mid * s, m.ground - (who.feet + 6) * s, 256 * s, 262 * s); c.restore(); }
+    }
+    // A ball of energy that grows in his hand, with sparks that fall into it.
+    function orb(p, t, s, lean) {
+      const q = 1.5 * s, x = w / 2 + (who.orb[0] - who.mid + lean) * s, y = m.ground + (who.orb[1] - who.feet) * s, R = (4 + 13 * out(p * 1.4) + Math.sin(t / 40)) * Math.min(1, (1 - p) * 8) * s;
+      if (R <= 0) return;
+      const g = c.createRadialGradient(x, y, 0, x, y, R * 3); g.addColorStop(0, 'rgba(200,120,255,.75)'); g.addColorStop(1, 'rgba(120,40,255,0)'); c.fillStyle = g; c.fillRect(x - R * 3, y - R * 3, R * 6, R * 6);
+      for (const [r, color] of [[R, '#b05cff'], [R * 0.8, '#3a0f78'], [R * 0.5, '#8a3cf0'], [R * 0.26, '#f4e6ff']]) { c.fillStyle = color; for (let d = -Math.floor(r / q); d <= r / q; d++) { const half = Math.round(Math.sqrt(Math.max(0, r * r - d * d * q * q)) / q) * q; c.fillRect(x - half, y + d * q, half * 2 + q, q + 0.4); } }
+      for (let i = 0; i < 22; i++) { const go = 1 - (t / 420 + i * 0.618) % 1, a = i * 2.4 + go, r = R + go * 46 * s; c.fillStyle = i % 3 ? `rgba(205,140,255,${1 - go * 0.7})` : `rgba(150,240,255,${1 - go * 0.7})`; c.fillRect(Math.round((x + Math.cos(a) * r) / q) * q, Math.round((y + Math.sin(a) * r) / q) * q, q, q); }
+    }
+    // How wide and how high a rubber body is. What it gains on one side it loses on the other.
+    function rubber(t, near, roaring, big) {
+      const spring = (age, size, speed, calm) => (age < 0 ? 0 : size * Math.exp(-age / calm) * Math.cos(age / speed)), idle = (t - T.talk) % BREATH;
+      let high = t < T.land ? -0.5 * Math.sin(Math.min(1, near * 1.15) * Math.PI) : -spring(t - T.land, 0.34, 62, 190); // pulled flat on his way in, squashed when he lands
+      if (roaring) { const age = t - (big ? T.roar2 : T.roar1); high += -spring(age, 0.2, 48, 210) + (big ? 0.035 * Math.sin(age / 75) : 0); }
+      if (t >= T.calm2 && t < T.calm2 + 900) high += spring(t - T.calm2, 0.14, 52, 180);
+      if (t >= T.talk) high += idle < PULL[0] ? 0 : idle < PULL[1] ? 0.13 * inout((idle - PULL[0]) / (PULL[1] - PULL[0])) : spring(idle - PULL[1], 0.13, 50, 230); // a long stretch, then he snaps back
+      return [1 / (1 + high) ** 0.8, 1 + high];
     }
     // The black sun of the war cry, at the same place as in the drawing, with a ring of fire that moves.
     function eclipse(t, s) {
@@ -671,11 +798,11 @@ export async function bossIntro(id, opt = {}) {
     // Each blow on the chest: a burst of big pixels and a ring that grows. The last three blows stay visible.
     function fists(n, s, lean) {
       for (let b = Math.max(0, Math.floor(n) - 2); b <= n; b++) {
-        const [fx, fy] = who.fists[b % 2], p = (n - b) / 3, q = 2 * s, x = w / 2 + (fx - who.mid + lean) * s, y = m.ground + (fy - who.feet) * s;
+        const [fx, fy] = who.fists[b % who.fists.length], p = (n - b) / 3, q = 2 * s, x = w / 2 + (fx - who.mid + lean) * s, y = m.ground + (fy - who.feet) * s;
         const dot = (a, r, z) => c.fillRect(Math.round((x + Math.cos(a) * r) / q) * q, Math.round((y + Math.sin(a) * r * 0.9) / q) * q, q * z, q * z);
-        c.fillStyle = `rgba(255,236,150,${0.95 * (1 - p)})`;
+        c.fillStyle = `rgba(${who.hits?.[0] || '255,236,150'},${0.95 * (1 - p)})`;
         for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2 + b, len = 3 + (i % 3) * 2; for (let k = 0; k < len; k++) dot(a, (16 + p * 62) * s + k * q, k < 2 && p < 0.4 ? 2 : 1); }
-        c.fillStyle = `rgba(255,176,60,${0.7 * (1 - p)})`;
+        c.fillStyle = `rgba(${who.hits?.[1] || '255,176,60'},${0.7 * (1 - p)})`;
         for (let i = 0; i < 56; i++) dot(i / 56 * Math.PI * 2, (12 + p * 95) * s, 1);
       }
     }

@@ -288,14 +288,15 @@ export const TUNING = {
     notch: { win: 1, loss: -2, most: 6 }, // the difficulty follows your results
     classics: ['bench-press', 'squat', 'deadlift', 'overhead-press', 'barbell-row', 'pull-up', 'dip', 'push-up', 'chin-up', 'lat-pulldown', 'running', 'weighted-pull-up', 'weighted-dip'],
   },
-  // Who guards what. The first line that fits wins. ids: words in the name of the exercise, main: main muscle, category, type: type of boss.
+  // Who guards what. The first line that fits wins. Several bosses with the same rule: one is drawn at random each week. ids: words in the name of the exercise, main: main muscle, first: where the first main muscle is, category, type: type of boss.
   bosses: [
-    { id: 'couch', name: 'Captain Couch', type: 'comeback' }, { id: 'row', name: 'Barserker', ids: 'row$|^rowing$' }, { id: 'cardio', name: 'Regieleki', category: 'cardio' }, { id: 'snooze', name: 'Doctor Snooze', category: 'mobility' },
+    { id: 'couch', name: 'Captain Couch', type: 'comeback' }, { id: 'row', name: 'Barserker', ids: 'row$|^rowing$' }, { id: 'cardio', name: 'Regieleki', category: 'cardio' }, { id: 'stretch', name: 'Stretch the Dog', category: 'mobility' },
     { id: 'deadlift', name: 'Rust King', ids: 'deadlift' }, { id: 'squat', name: 'Squatzilla', ids: 'squat|leg-press|lunge' },
     { id: 'press', name: 'Sergeant Major Barbell', ids: 'pike|handstand|shoulder-press|overhead-press|(seated|standing)-dumbbell-press|push-press|landmine-press|wall-walk|arnold' }, { id: 'crab', name: 'Sergeant Crab', ids: 'push-up' },
     { id: 'pull', name: 'Grip Reaper', ids: 'pull-up|chin-up|pulldown|^(dead|active)-hang$' }, { id: 'dip', name: 'Dip Nukem', ids: '^(weighted-|chest-|assisted-|bench-|chair-)?dip$' },
     { id: 'bench', name: 'Bench Kong', main: 'chest' }, { id: 'plateau', name: 'Lady Plateau', group: 'core' },
-    { id: 'medusa', name: 'Cable Medusa' },
+    { id: 'legs', name: 'Chun-Legs', first: 'legs' }, { id: 'mewtwo', name: 'Mewtwo-Plate', first: 'legs' }, // glutes, hamstrings, calves and what is left for the legs
+    { id: 'arms', name: 'Quagmire' }, { id: 'bravo', name: 'Johnny Bravo' }, { id: 'strongbob', name: 'StrongBob' }, // no rule: the arms and everything else of the upper body
   ],
 
   // ---- SKILLS TO UNLOCK ---------------------------------------------------------------------------

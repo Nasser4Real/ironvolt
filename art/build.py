@@ -17,9 +17,36 @@ for i,n in (('squatzilla','squatzilla'),('squatzilla-roar','squatzilla-roar')):
         o[:25]=0; o[232:]=0
     Image.fromarray(o).save(O+n+'.webp',lossless=True,exact=False)
     ys,xs=np.where(o[...,3]>0); print(n,'box',xs.min(),ys.min(),xs.max(),ys.max())
+# Quagmire has one drawing. His war cry is made from it: the arm, the mouth and the eyes swell, and the skin turns red.
+def swell():
+    a=np.asarray(Image.open(D+'quagmire.webp').convert('RGBA')); Y,X=np.mgrid[0:2000,0:2000].astype(float)
+    for x,y,r,k in ((930,470,120,.3),(1040,470,120,.3),(1010,655,190,.34),(460,890,330,.3),(690,860,330,.36)): # centre, radius, strength
+        d=np.clip(np.hypot(X-x,Y-y)/r,0,1); f=1-k*(1-d*d)**2; X,Y=x+(X-x)*f,y+(Y-y)*f
+    b=a[np.clip(np.rint(Y),0,1999).astype(int),np.clip(np.rint(X),0,1999).astype(int)].copy(); c=b.astype(float); y,x=np.mgrid[0:2000,0:2000]
+    skin=(c[...,0]>c[...,2]+45)&(c[...,0]>110)&(c[...,0]>=c[...,1]); heat=np.maximum(np.clip(1.35-np.hypot((x-980)/260,(y-560)/330),0,1),np.clip((880-x)/160,0,1)*((y>640)&(y<1120)))*skin
+    for i,m in enumerate((1.05,.7,.62)): c[...,i]*=1+(m-1)*heat
+    b[...,:3]=np.clip(c[...,:3],0,255); Image.fromarray(b).save(D+'quagmire-roar.webp',lossless=True)
+swell()
+# Mewtwo-Plate has one drawing. The barbell is cut out, so that it can fly on its own. In the war cry his eyes burn and violet light runs along his body.
+def mind():
+    a=np.asarray(Image.open(D+'mewtwo-full.webp').convert('RGBA')).copy(); Y,X=np.mgrid[0:2000,0:2000]*.966
+    cut=np.interp(X[0],[0,1124,1125,1145,1167,1185,1440,1555,1590,1605,1630,1650,1700,1932],[0,0,335,362,402,425,440,448,462,478,495,520,550,560]); up=Y<cut[None,:]
+    bar=a.copy(); bar[~up]=0; a[up]=0; a[(X>1100)&(Y<570)&(a[...,3]<200)]=0
+    lab,k=N.label(a[...,3]>5,np.ones((3,3))); z=np.bincount(lab.ravel()); dark=N.mean(a[...,:3].sum(2),lab,np.arange(k+1)); big=z[1:].argmax()+1
+    for i in range(1,k+1):
+        if i!=big and (dark[i]<200 or z[i]<150): a[lab==i]=0     # loose black marks and crumbs
+    a[(lab!=big)&(X>1100)&(Y<330)]=0
+    Image.fromarray(a).save(D+'mewtwo.webp',lossless=True)
+    Image.fromarray(bar).resize((1000,1000),Image.BOX).crop((570,46,977,290)).save(O+'mewtwo-bar.webp',quality=90,alpha_quality=95,method=6)
+    body=lab==big; c=a.astype(float); rim=np.clip(1-N.distance_transform_edt(body)/70,0,1)**1.5*body; light=c[...,:3].sum(2)>330 # the dark outline stays dark
+    for i,v in enumerate((214,120,255)): c[...,i]+=(v-c[...,i])*rim*.75*light
+    for x0,x1,y0,y1 in ((690,742,462,520),(835,940,415,505)):
+        m=(X>x0)&(X<x1)&(Y>y0)&(Y<y1)&body&(a[...,0].astype(int)>a[...,1].astype(int)+28)&(a[...,2]>110); c[m,:3]=(240,255,255)
+    c[...,3]=a[...,3]; Image.fromarray(np.clip(c,0,255).astype(np.uint8)).save(D+'mewtwo-roar.webp',lossless=True)
+mind()
 # Drawings with pixels of several sizes: kept large (1000 x 1000). The shade file is the body without its glow.
-# The number: how far the war cry moves up, so that both poses stand on the same ground. Last: the calm pose has glowing parts.
-for n,up,glow in (('rustking',0,True),('benchkong',20,True),('sergeant',0,False),('reaper',0,False),('nukem',0,False),('barserker',0,False),('regieleki',0,False)):
+# The number: how far the war cry moves up (down when it is negative), so that both poses stand on the same ground. Last: the calm pose has glowing parts.
+for n,up,glow in (('rustking',0,True),('benchkong',12,False),('sergeant',0,False),('reaper',0,False),('nukem',0,False),('barserker',0,False),('regieleki',0,False),('quagmire',0,False),('bravo',0,False),('strongbob',-70,False),('chunlegs',-31,False),('stretch',62,False),('mewtwo',0,False)):
     for f in (n,n+'-roar'):
         im=Image.open(D+f+'.webp').convert('RGBA').resize((1000,1000),Image.BOX); a=np.asarray(im).copy(); a[a[...,3]<6]=0
         if f!=n and up: a=np.roll(a,-up,0)

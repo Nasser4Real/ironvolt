@@ -19,12 +19,18 @@ export const SECTIONS = [
   { title: 'Animations', note: 'Tap the screen to skip one.', rows: [
     ['bossintro:squat', 'Boss entrance: Squatzilla', 'Squat. He roars and the city burns'],
     ['bossintro:deadlift', 'Boss entrance: Rust King', 'Deadlift. Chains and sparks, then the foundry'],
-    ['bossintro:bench', 'Boss entrance: Bench Kong', 'Bench press. He drums and the volcano wakes up'],
+    ['bossintro:bench', 'Boss entrance: Bench Kong', 'Bench press. New York, and the planes attack him'],
     ['bossintro:press', 'Boss entrance: Sergeant Major Barbell', 'Overhead press. A siren, then the battlefield'],
     ['bossintro:pull', 'Boss entrance: Grip Reaper', 'Pull-up. He falls on his chains, then the graveyard wakes up'],
     ['bossintro:dip', 'Boss entrance: Dip Nukem', 'Dip. He falls like a bomb, then the big explosion'],
     ['bossintro:row', 'Boss entrance: Barserker', 'Row. One cut of his sword, then the eclipse'],
     ['bossintro:cardio', 'Boss entrance: Regieleki', 'Cardio. It dashes in like lightning, then the stadium lights up'],
+    ['bossintro:arms', 'Boss entrance: Quagmire', 'Arms. His arm swells and the whole street wakes up'],
+    ['bossintro:bravo', 'Boss entrance: Johnny Bravo', 'Arms too. The curtain opens and he strikes his poses'],
+    ['bossintro:mewtwo', 'Boss entrance: Mewtwo-Plate', 'Same exercises as Chun-Legs. His barbell flies on its own'],
+    ['bossintro:stretch', 'Boss entrance: Stretch the Dog', 'All the stretches. He is made of rubber'],
+    ['bossintro:legs', 'Boss entrance: Chun-Legs', 'Glutes, hamstrings and calves. A flip, then a storm of kicks'],
+    ['bossintro:strongbob', 'Boss entrance: StrongBob', 'Arms too. He walks on his fists at the bottom of the sea'],
     ['scene:all', 'Play all 6 in a row', 'Every cutscene, one after the other'],
     ['scene:level', 'Level up', 'A barbell is loaded, then lifted'],
     ['scene:skill', 'Skill unlocked', 'A padlock bursts open'],
@@ -53,6 +59,12 @@ export const SECTIONS = [
     ['bossDip', 'Fight Dip Nukem', 'The same with a dip'],
     ['bossRow', 'Fight Barserker', 'The same with a barbell row'],
     ['bossCardio', 'Fight Regieleki', 'The same with a run'],
+    ['bossArms', 'Fight Quagmire', 'The same with a bicep curl'],
+    ['bossBravo', 'Fight Johnny Bravo', 'The same curl. In real weeks, one of the three is drawn'],
+    ['bossMewtwo', 'Fight Mewtwo-Plate', 'The same with a hip thrust'],
+    ['bossStretch', 'Fight Stretch the Dog', 'The same with a stretch to hold'],
+    ['bossLegs', 'Fight Chun-Legs', 'The same with a hip thrust'],
+    ['bossStrongbob', 'Fight StrongBob', 'The same curl, the third boss of the arms'],
     ['bossWin', 'Beat the boss', 'The goal is reached'],
     ['bossLose', 'Lose against the boss', 'One rep is missing, twice'],
     ['runLost', 'Lose a run', 'Two workouts, then too many days off'],
@@ -153,11 +165,11 @@ export function simulate(id, app) {
     throw new Error('no boss in the next weeks');
   };
   // A workout of today with the boss of one exercise.
-  const duel = (ex, type = 'reps') => {
+  const duel = (ex, type = 'reps', who) => {
     fakeHistory(E, d, 28, now); app.recalc();
     const W = d.workouts.find((w) => w.items.some((i) => i.ex === ex)), s = fakeSession(E, d, { workout: W, split: { id: null }, day: null, due: null }, Date.now());
     if (!app.state.ex[ex]) { s.end = now - 3 * DAY; s.start = s.end - 36e5; d.sessions.push(s); d.sessions.sort((x, y) => x.end - y.end); app.recalc(); }
-    return app.startLive({ workout: W, split: { id: null }, due: null, day: null }, 0, E.bossGoal({ ex, type }, d, app.state));
+    return app.startLive({ workout: W, split: { id: null }, due: null, day: null }, 0, E.bossGoal({ ex, type, who }, d, app.state));
   };
   switch (id) {
     case 'finish': return app.finish(addNext());
@@ -181,6 +193,12 @@ export function simulate(id, app) {
     case 'bossDip': return duel('dip');
     case 'bossRow': return duel('barbell-row');
     case 'bossCardio': return duel('running', 'endurance');
+    case 'bossArms': return duel('bicep-curl', 'reps', 'arms');
+    case 'bossBravo': return duel('bicep-curl', 'reps', 'bravo');
+    case 'bossMewtwo': return duel('hip-thrust', 'reps', 'mewtwo');
+    case 'bossStretch': return duel('hamstring-stretch', 'endurance');
+    case 'bossLegs': return duel('hip-thrust', 'reps', 'legs');
+    case 'bossStrongbob': return duel('bicep-curl', 'reps', 'strongbob');
     case 'boss': { const n = toBoss(); return app.reset('overview', { workoutId: n.workout.id, split: n.split.id, due: n.due }); }
     case 'bossWin': toBoss(); return app.finish(addNext('win'));
     case 'bossLose': toBoss(); return app.finish(addNext('short'));

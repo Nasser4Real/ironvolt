@@ -22,6 +22,12 @@ const THROATS = {
   reaper: { pitch: [74, 122, 98, 46], flutter: [22, 30, 16, 0.4], mouth: [[[360, 640, 540, 320], 5, 1.8], [[760, 1060, 930, 660], 6, 1.4], [[2500, 3300, 3000, 2200], 5, 0.6]], air: 1.1, scream: [480, 1180, 940, 340], shriek: 0.24 },
   nukem: { pitch: [128, 226, 196, 104], flutter: [44, 58, 34, 0.26], mouth: [[[560, 900, 840, 480], 5, 1.9], [[1000, 1380, 1260, 900], 7, 1.6], [[2500, 2900, 2750, 2300], 6, 0.8]], air: 0.4, scream: [384, 678, 588, 312], shriek: 0.12 },
   barserker: { pitch: [58, 116, 94, 40], flutter: [30, 46, 24, 0.48], mouth: [[[300, 880, 760, 320], 4, 1.7], [[640, 1520, 1280, 640], 6, 1.4], [[2200, 3300, 3000, 1900], 5, 0.7]], air: 0.7, scream: [300, 880, 720, 240], shriek: 0.28 },
+  quagmire: { pitch: [165, 330, 290, 150], flutter: [40, 52, 34, 0.2], mouth: [[[620, 1020, 900, 560], 6, 2], [[1050, 1500, 1350, 1000], 8, 1.6], [[2400, 2850, 2700, 2300], 7, 0.8]], air: 0.3, scream: [495, 990, 870, 450], shriek: 0.1 },
+  bravo: { pitch: [104, 208, 178, 92], flutter: [34, 46, 28, 0.22], mouth: [[[540, 900, 820, 480], 5, 2], [[940, 1280, 1180, 860], 7, 1.6], [[2350, 2700, 2600, 2200], 6, 0.75]], air: 0.32, scream: [312, 624, 534, 276], shriek: 0.12 },
+  strongbob: { pitch: [230, 470, 420, 210], flutter: [27, 41, 22, 0.45], mouth: [[[760, 1180, 1060, 640], 6, 1.9], [[1500, 2050, 1900, 1300], 7, 1.5], [[2700, 3200, 3050, 2500], 7, 0.8]], air: 0.28, scream: [690, 1410, 1260, 630], shriek: 0.1 },
+  chun: { pitch: [290, 610, 540, 270], flutter: [44, 58, 38, 0.14], mouth: [[[720, 1120, 1000, 640], 6, 2], [[1280, 1760, 1600, 1200], 8, 1.5], [[2800, 3300, 3100, 2700], 8, 0.8]], air: 0.34, scream: [870, 1830, 1620, 810], shriek: 0.08 },
+  mind: { pitch: [112, 236, 204, 92], flutter: [62, 76, 54, 0.16], mouth: [[[420, 760, 690, 380], 6, 1.9], [[1000, 1500, 1380, 900], 8, 1.5], [[2500, 3100, 2950, 2300], 8, 0.8]], air: 0.5, scream: [360, 720, 640, 300], shriek: 0.06 },
+  dog: { pitch: [142, 296, 250, 118], flutter: [24, 34, 19, 0.3], mouth: [[[460, 940, 820, 420], 5, 1.9], [[900, 1500, 1320, 820], 6, 1.5], [[2300, 2700, 2600, 2100], 6, 0.7]], air: 0.36, scream: [420, 880, 760, 350], shriek: 0.05 },
 };
 
 export function stage(ctx, volume = 0.9) {
@@ -183,6 +189,99 @@ export function stage(ctx, volume = 0.9) {
         const air = ctx.createGain(); air.gain.value = 0.35; air.connect(shake); hiss(t, d, 'highpass', [[0, 2600]], 0.7, air);
       }
     },
+    // An arm that cuts the air, then stops dead.
+    whip(at = 0, power = 1, pan = 0) {
+      const t = now(at); hiss(t, 0.13, 'bandpass', [[0, 500], [0.1, 4600], [0.13, 2600]], 1.4, way(t, [[0, 0.0001], [0.09, 0.75 * power], [0.13, 0.0001]], { pan: -pan, wet: 0.25 }));
+      hiss(t + 0.1, 0.06, 'highpass', [[0, 1500]], 0.6, dirt(way(t + 0.1, [[0, 0.0001], [0.002, 0.45 * power], [0.055, 0.0001]], { pan, wet: 0.5 })));
+    },
+    // Two fingers that snap.
+    snap(at = 0, power = 1) { const t = now(at); hiss(t, 0.05, 'bandpass', [[0, 2300]], 3, way(t, [[0, 0.0001], [0.002, 1.1 * power], [0.045, 0.0001]], { wet: 0.6 })); voice('sine', t, 0.04, [[0, 1700], [0.04, 900]], way(t, [[0, 0.0001], [0.002, 0.25 * power], [0.038, 0.0001]], { wet: 0.5 })); },
+    // A crowd that screams: breath, and many voices that slide.
+    cheer(at = 0, len = 2, power = 1) {
+      const t = now(at), out = way(t, [[0, 0.0001], [len * 0.2, 0.24 * power], [len * 0.6, 0.2 * power], [len, 0.0001]], { wet: 0.8 }); hiss(t, len, 'bandpass', [[0, 900], [len * 0.3, 1700], [len, 1100]], 0.8, out);
+      for (let i = 0; i < 9; i++) { const d = Math.random() * len * 0.4, l = 0.5 + Math.random() * (len * 0.5 - 0.1), f = 520 + i * 95; voice('triangle', t + d, l, [[0, f], [l * 0.4, f * 1.5], [l, f * 1.1]], way(t + d, [[0, 0.0001], [l * 0.3, 0.035 * power], [l, 0.0001]], { pan: i % 2 ? 0.7 : -0.7, wet: 0.8 })); }
+    },
+    // The band: a bass line, a drum and snaps. One beat lasts 0.57 s, like the lights of the stage.
+    groove(at = 0, beats = 8, power = 1) {
+      const B = 0.57, bass = [0, null, 0, 3, 5, null, 5, 6, 7, null, 5, 3, 0, null, -2, null];
+      for (let i = 0; i < beats; i++) { const t = now(at + i * B); if (i % 2) this.snap(at + i * B, 0.3 * power); else voice('sine', t, 0.16, [[0, 170], [0.15, 52]], way(t, [[0, 0.0001], [0.004, 0.4 * power], [0.15, 0.0001]], { wet: 0.1 })); }
+      for (let i = 0; i < beats * 2; i++) { const n = bass[i % 16], t = now(at + i * B / 2); if (n === null) continue; const b = ctx.createBiquadFilter(); b.type = 'lowpass'; shape(b.frequency, t, [[0, 1100], [0.2, 320]]); b.connect(way(t, [[0, 0.0001], [0.008, 0.22 * power], [0.2, 0.0001]], { wet: 0.15 })); voice('sawtooth', t, 0.21, [[0, 110 * 2 ** (n / 12)]], b); voice('square', t, 0.21, [[0, 220 * 2 ** (n / 12)]], b); }
+    },
+    // A jump through space: the air closes, then opens again.
+    blink(at = 0, power = 1, pan = 0) {
+      const t = now(at); voice('sine', t, 0.2, [[0, 320], [0.08, 2400], [0.2, 180]], way(t, [[0, 0.0001], [0.07, 0.22 * power], [0.2, 0.0001]], { pan, wet: 0.8 })); hiss(t, 0.16, 'bandpass', [[0, 700], [0.08, 5200], [0.16, 900]], 3, way(t, [[0, 0.0001], [0.07, 0.4 * power], [0.16, 0.0001]], { pan, wet: 0.5 }));
+    },
+    // A wave of pure will: it falls from high to very low and shakes the room.
+    pulse(at = 0, power = 1) {
+      const t = now(at); voice('sine', t, 0.8, [[0, 760], [0.12, 190], [0.8, 38]], way(t, [[0, 0.0001], [0.015, 0.6 * power], [0.3, 0.34 * power], [0.8, 0.0001]], { wet: 0.6 })); hiss(t, 0.5, 'lowpass', [[0, 3000], [0.5, 160]], 2, way(t, [[0, 0.0001], [0.02, 0.4 * power], [0.5, 0.0001]], { wet: 0.7 }));
+    },
+    // A thought that sings: two pure notes that tremble, too close to each other.
+    mind(at = 0, len = 2, power = 1) {
+      const t = now(at), to = way(t, [[0, 0.0001], [len * 0.3, 0.13 * power], [len * 0.75, 0.1 * power], [len, 0.0001]], { wet: 1 }), steps = Math.ceil(len / 0.04);
+      for (const [f, off] of [[440, 0], [466, 1.3], [659, 2.1]]) { const bend = []; for (let i = 0; i <= steps; i++) { const d = i / steps; bend.push([d * len, f * (1 + 0.5 * d * d) * (1 + 0.018 * Math.sin(d * len * 36 + off))]); } voice('sine', t, len, bend, to); }
+    },
+    // A spring that is let go: one note that swings up and down until it is quiet. high: 1 is low, 1.5 a small one.
+    boing(at = 0, power = 1, high = 1) {
+      const t = now(at), f = 150 * high, bend = []; for (let i = 0; i <= 28; i++) { const s = i * 0.025; bend.push([s, f * (1 + 0.5 * Math.exp(-s * 4.5) * Math.cos(s * 62) + 0.35 * s)]); }
+      voice('triangle', t, 0.7, bend, way(t, [[0, 0.0001], [0.006, 0.5 * power], [0.2, 0.24 * power], [0.69, 0.0001]], { wet: 0.3 })); voice('square', t, 0.45, bend.map(([s, v]) => [s, v * 2]).slice(0, 18), way(t, [[0, 0.0001], [0.004, 0.06 * power], [0.44, 0.0001]], { wet: 0.2 }));
+    },
+    // Rubber that is pulled: it climbs, and it creaks.
+    pull(at = 0, len = 1, power = 1) {
+      const t = now(at), to = way(t, [[0, 0.0001], [len * 0.2, 0.09 * power], [len * 0.92, 0.16 * power], [len, 0.0001]], { wet: 0.3 }); voice('triangle', t, len, [[0, 130], [len, 560]], to); voice('sawtooth', t, len, [[0, 131], [len, 566]], way(t, [[0, 0.0001], [len * 0.9, 0.035 * power], [len, 0.0001]], { wet: 0.2 }));
+      for (let d = 0.05, i = 0; d < len - 0.06; d += 0.11 - 0.05 * d / len, i++) hiss(t + d, 0.04, 'bandpass', [[0, 900 + 1500 * d / len], [0.04, 1300 + 1900 * d / len]], 9, way(t + d, [[0, 0.0001], [0.008, (0.25 + (i % 3) * 0.1) * power], [0.038, 0.0001]], { wet: 0.3 }));
+    },
+    // A dog next to you.
+    woof(at = 0, power = 1) {
+      const t = now(at), b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = 720; b.Q.value = 1.4; b.connect(way(t, [[0, 0.0001], [0.012, 0.7 * power], [0.09, 0.4 * power], [0.17, 0.0001]], { wet: 0.4 }));
+      const d = dirt(b), g = ctx.createGain(); g.gain.value = 0.5; g.connect(d); voice('sawtooth', t, 0.17, [[0, 150], [0.045, 290], [0.17, 105]], g); hiss(t, 0.12, 'bandpass', [[0, 1100], [0.12, 500]], 1, g);
+    },
+    // A very small guitar: chords that skip.
+    strum(at = 0, power = 1) {
+      const chords = [[0, 4, 7, 12], [5, 9, 12, 17], [7, 11, 14, 19], [0, 4, 7, 12]];
+      [[0, 0, 1], [0.3, 0, 0.6], [0.45, 0, 0.8], [0.75, 1, 1], [1.05, 1, 0.6], [1.2, 1, 0.8], [1.5, 2, 1], [1.8, 2, 0.6], [1.95, 2, 0.8], [2.25, 3, 1], [2.55, 3, 0.7]].forEach(([d, k, loud], n) => chords[k].forEach((s, i) => {
+        const t = now(at + d + (n % 3 === 1 ? 3 - i : i) * 0.013), f = 392 * 2 ** (s / 12), to = way(t, [[0, 0.0001], [0.003, 0.11 * loud * power], [0.09, 0.045 * loud * power], [0.34, 0.0001]], { pan: 0.2, wet: 0.3 }); voice('triangle', t, 0.34, [[0, f]], to); voice('sine', t, 0.15, [[0, f * 2]], way(t, [[0, 0.0001], [0.003, 0.04 * loud * power], [0.14, 0.0001]], { wet: 0.2 }));
+      }));
+    },
+    // A large gong: notes that do not belong together and die slowly.
+    gong(at = 0, power = 1) {
+      const t = now(at); for (const [k, loud, len] of [[1, 0.3, 2.4], [1.47, 0.22, 2], [2.09, 0.2, 1.6], [2.56, 0.14, 1.2], [3.39, 0.12, 0.9], [4.2, 0.08, 0.6]]) voice('sine', t, len, [[0, 178 * k * 1.02], [0.3, 178 * k]], way(t, [[0, 0.0001], [0.012, loud * power], [len, 0.0001]], { wet: 0.7 }));
+      hiss(t, 0.5, 'bandpass', [[0, 2600], [0.5, 1200]], 1, way(t, [[0, 0.0001], [0.02, 0.12 * power], [0.48, 0.0001]], { wet: 0.7 }));
+    },
+    // Strings that are plucked: five notes, a slow phrase.
+    zither(at = 0, power = 1) {
+      for (const [d, n, loud] of [[0, 0, 1], [0.28, 7, 0.8], [0.56, 9, 0.9], [0.7, 12, 0.8], [0.98, 9, 0.7], [1.4, 7, 0.9], [1.68, 4, 0.8], [1.82, 2, 0.6], [2.1, 4, 0.8], [2.66, 0, 1], [2.72, 7, 0.6], [2.78, 12, 0.6]]) {
+        const t = now(at + d), f = 293.7 * 2 ** (n / 12), to = way(t, [[0, 0.0001], [0.004, 0.3 * loud * power], [0.12, 0.12 * loud * power], [0.8, 0.0001]], { pan: n / 24 - 0.25, wet: 0.5 }); voice('triangle', t, 0.8, [[0, f * 1.03], [0.05, f]], to); voice('sawtooth', t, 0.12, [[0, f * 2]], way(t, [[0, 0.0001], [0.003, 0.05 * loud * power], [0.11, 0.0001]], { wet: 0.3 }));
+      }
+    },
+    // Bubbles: round notes that rise, in small groups.
+    bubbles(at = 0, len = 1, power = 1) {
+      for (let d = 0; d < len; d += 0.03 + Math.random() * 0.09) { const t = now(at + d), f = 320 + Math.random() * 900, l = 0.04 + Math.random() * 0.06; voice('sine', t, l, [[0, f], [l, f * 2.1]], way(t, [[0, 0.0001], [0.006, 0.28 * power * (0.4 + Math.random() * 0.6)], [l, 0.0001]], { pan: Math.random() * 1.4 - 0.7, wet: 0.5 })); }
+    },
+    // A squeezebox plays a short tune of sailors, two times three notes to a bar.
+    shanty(at = 0, power = 1) {
+      const tune = [0, 4, 7, 9, null, 7, 5, 7, 5, 4, 2, null, 0, 2, 4, 7, null, 4, 2, 4, -1, 0, null, null], step = 0.165;
+      tune.forEach((n, i) => {
+        const t = now(at + i * step), low = ctx.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 2300;
+        if (n !== null) { const len = tune[i + 1] === null ? step * 1.9 : step * 0.9; low.connect(way(t, [[0, 0.0001], [0.03, 0.1 * power], [len * 0.8, 0.08 * power], [len, 0.0001]], { pan: 0.15, wet: 0.35 })); for (const k of [1, 1.008, 2]) voice(k === 2 ? 'triangle' : 'square', t, len, [[0, 392 * 2 ** (n / 12) * k]], low); }
+        if (i % 3 === 0) voice('triangle', t, 0.16, [[0, i % 6 ? 294 : 196]], way(t, [[0, 0.0001], [0.01, 0.16 * power], [0.15, 0.0001]], { pan: -0.2, wet: 0.2 }));
+      });
+    },
+    // Muscles that swell: the creak of a balloon under pressure.
+    swell(at = 0, len = 0.4, power = 1) {
+      const t = now(at), out = way(t, [[0, 0.0001], [len * 0.7, 0.4 * power], [len, 0.0001]], { wet: 0.3 }), b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = 6; shape(b.frequency, t, [[0, 420], [len, 1900]]); b.connect(dirt(out));
+      voice('sawtooth', t, len, [[0, 38], [len * 0.8, 130], [len, 150]], b); voice('square', t, len, [[0, 210], [len, 620]], b);
+    },
+    // The alarm of a parked car.
+    caralarm(at = 0, len = 1.6, power = 1) {
+      const t = now(at), out = way(t, [[0, 0.0001], [0.02, 0.075 * power], [len * 0.8, 0.06 * power], [len, 0.0001]], { pan: 0.5, wet: 0.7 });
+      for (let d = 0, i = 0; d < len - 0.05; d += 0.17, i++) voice('square', t + d, 0.15, [[0, i % 2 ? 690 : 920], [0.14, i % 2 ? 700 : 930]], out);
+    },
+    // A dog, far away.
+    bark(at = 0, power = 1) {
+      const t = now(at), b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = 950; b.Q.value = 2; b.connect(way(t, [[0, 0.0001], [0.015, 0.5 * power], [0.09, 0.3 * power], [0.15, 0.0001]], { pan: -0.6, wet: 0.9 }));
+      const d = dirt(b), g = ctx.createGain(); g.gain.value = 0.5; g.connect(d); voice('sawtooth', t, 0.15, [[0, 260], [0.04, 430], [0.15, 170]], g); hiss(t, 0.12, 'bandpass', [[0, 1400], [0.12, 700]], 1, g);
+    },
+    crickets(at = 0, len = 3, power = 1) { for (let d = 0, i = 0; d < len; d += 0.42 + (i % 3) * 0.09, i++) for (let k = 0; k < 3; k++) { const t = now(at + d + k * 0.045); voice('sine', t, 0.035, [[0, 4300 + (i % 2) * 260]], way(t, [[0, 0.0001], [0.008, 0.035 * power], [0.034, 0.0001]], { pan: i % 2 ? 0.7 : -0.7, wet: 0.4 })); } },
     // One jump of lightning from one side to the other.
     dash(at = 0, power = 1, pan = 0) {
       const t = now(at); hiss(t, 0.17, 'bandpass', [[0, 700], [0.05, 5200], [0.16, 900]], 1.2, way(t, [[0, 0.0001], [0.03, 0.8 * power], [0.16, 0.0001]], { pan, wet: 0.4 }));
@@ -250,12 +349,9 @@ export function stage(ctx, volume = 0.9) {
     gears(at = 0, teeth = 6, power = 1) {
       for (let i = 0; i < teeth; i++) { const t = now(at + i * 0.28), k = i % 2 ? 0.84 : 1, to = way(t, [[0, 0.0001], [0.002, 0.2 * power], [0.16, 0.0001]], { pan: -0.4, wet: 0.45 }); for (const f of [310, 467, 811]) voice('triangle', t, 0.17, [[0, f * k]], to); hiss(t, 0.03, 'bandpass', [[0, 1900]], 2, to); }
     },
-    // Birds and insects.
-    jungle(at = 0, len = 2.5, power = 1) {
-      const t = now(at), g = ctx.createGain(); g.gain.value = 0.5; g.connect(way(t, [[0, 0.0001], [len * 0.3, 0.1 * power], [len * 0.8, 0.08 * power], [len, 0.0001]], { wet: 0.4 })); hiss(t, len, 'bandpass', [[0, 5200], [len, 4700]], 9, g); voice('square', t, len, [[0, 17], [len, 15]], g.gain);
-      for (let d = 0.1, i = 0; d < len - 0.5; d += 0.5 + Math.random() * 0.35, i++) { // calls of two or three notes
-        const f = [1500, 2300, 980][i % 3], pan = [-0.7, 0.6, 0.2][i % 3]; for (let n = 0; n < 2 + i % 2; n++) { const k = now(at + d + n * 0.13); voice(i % 3 === 2 ? 'triangle' : 'sine', k, 0.12, [[0, f], [0.05, f * 1.5], [0.11, f * 0.9]], way(k, [[0, 0.0001], [0.02, 0.15 * power], [0.11, 0.0001]], { pan, wet: 0.7 })); }
-      }
+    // An old taxi: two notes that do not go well together, short then long.
+    horn(at = 0, power = 1, pan = 0) {
+      for (const [d, len] of [[0, 0.11], [0.17, 0.3]]) { const t = now(at + d), b = ctx.createBiquadFilter(); b.type = 'bandpass'; b.Q.value = 0.9; b.frequency.value = 1250; b.connect(way(t, [[0, 0.0001], [0.012, 0.3 * power], [len - 0.03, 0.26 * power], [len, 0.0001]], { pan, wet: 0.5 })); for (const f of [415, 523, 418]) voice('sawtooth', t, len, [[0, f * 0.96], [0.03, f], [len, f * 0.985]], b); }
     },
     // Planes that pass over: engines that are not quite in tune.
     planes(at = 0, len = 3, power = 1) {
