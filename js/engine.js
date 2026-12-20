@@ -223,6 +223,13 @@ export function createEngine(overrides = {}, custom = []) {
     });
   }
   const week = (data, now = Date.now(), splits) => Array.from({ length: 7 }, (_, i) => planned(data, shiftDay(weekStart(now), i), splits, now));
+  // Flexible split: training days of this week that went by without a session, with the workout that moved on. 7 workouts or null.
+  function missed(data, split, now = Date.now()) {
+    const seen = week(data, now, [split]), plan_ = split.fixed ? [] : week(data, weekStart(now), [split]), out = Array(7).fill(null); // plan_: the week as it looked on Monday
+    let left = split.days.filter(Boolean).length - seen.flat().length;
+    for (let i = dayOf(now) - 1; i >= 0 && left > 0; i--) if (!seen[i].length && plan_[i]?.length) { out[i] = plan_[i][0].workout; left--; }
+    return out;
+  }
   // A normal week of the plan, whatever was done or missed: 7 lists.
   const typical = (data, splits = followed(data)) => Array.from({ length: 7 }, (_, day) => splits.flatMap((split) => { const workout = split.days[day] && data.workouts.find((w) => w.id === split.days[day]); return workout ? [{ split, workout, day }] : []; }));
   const weekLength = (data) => typical(data).flat().length;
@@ -920,6 +927,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

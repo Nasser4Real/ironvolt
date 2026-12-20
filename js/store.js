@@ -98,6 +98,7 @@ export function applyPlan(data, goals, when, engine, me = {}) {
   const fresh = freshData(engine), plan = suggestPlan(goals, when);
   data.workouts = fresh.workouts; data.routines = fresh.routines; data.plan = plan.map((p) => p.split);
   data.profile.goals = [...goals]; data.profile.days = Array.isArray(when) ? when.length : when;
+  data.profile.free = Array.isArray(when) ? [0, 1, 2, 3, 4, 5, 6].map((i) => when.includes(i)) : null; data.profile.byHand = false; // see week.js
   data.profile.gear = [...(me.gear || ['gym'])]; data.profile.experience = me.experience || null;
   fitWorkouts(data.workouts, engine, data.profile);
   for (const p of plan) {

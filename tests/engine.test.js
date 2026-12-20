@@ -3,6 +3,7 @@
 import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, spread } from '../js/engine.js';
 import { fakeHistory, fakeSession } from '../js/dev.js';
 import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION } from '../js/store.js';
+import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from '../js/week.js';
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
 import { BODY } from '../js/body.js';
@@ -149,6 +150,42 @@ const bwS = S(0, b(80, 1), { bw: 80 }); { const x = E.derive(D([bwS]), T0), u = 
 for (const [id, k] of Object.entries({ 'w-push': 'strength', 'w-fulla': 'strength', 'w-home': 'strength', 'w-cardio': 'cardio', 'w-run': 'cardio', 'w-mob': 'stretch' })) ok(E.kind(workouts.find((w) => w.id === id)) === k && KINDS[k], 'type ' + id, E.kind(workouts.find((w) => w.id === id)));
 ok(E.kind({ items: [{ ex: 'plank' }, { ex: 'dead-bug' }] }) === 'core' && E.kind({ items: [] }) === 'strength' && E.kind({ kind: 'cardio', items: [{ ex: 'squat' }] }) === 'cardio', 'type: core, empty, by hand');
 
+// sharing the week between several splits
+{
+  const ids = ['r-ppl', 'r-ul', 'r-full', 'r-pl', 'r-bb', 'r-cali', 'r-home', 'r-run', 'r-mob'], bits = (m) => [0, 1, 2, 3, 4, 5, 6].map((i) => !!(m >> i & 1)), n_ = (l) => l.filter(Boolean).length;
+  const W = (free, wants, more) => { const d = freshData(E); d.plan = Object.keys(wants); for (const id of d.plan) Object.assign(d.routines.find((s) => s.id === id), { want: wants[id] }, more?.[id]); d.profile.free = free; return d; };
+  const get = (d, id) => d.routines.find((s) => s.id === id), on = (d, id) => get(d, id).days.map((x) => (x ? 1 : 0)).join(''), letters = (s) => s.days.filter(Boolean).every((x, i) => x === s.workouts[i % s.workouts.length]);
+  const two = arrange(W(bits(63), { 'r-pl': 3, 'r-full': 3 }), E);
+  ok(!clashes(two).length && E.weekLength(two) === 6 && [on(two, 'r-pl'), on(two, 'r-full')].sort().join() === '0101010,1010100', 'six days: powerlifting and full body take turns', [on(two, 'r-pl'), on(two, 'r-full')]);
+  ok(on(arrange(W(bits(127), { 'r-pl': 3 }), E), 'r-pl') === '1010100', 'one split of three days keeps its rest days');
+  for (let m = 1; m < 128; m++) for (const [a, b, c] of [['r-pl', 'r-full', 'r-run'], ['r-ul', 'r-run', 'r-mob'], ['r-ppl', 'r-bb', 'r-home']]) for (const [x, y, z] of [[3, 3, 0], [4, 2, 1], [6, 3, 2], [1, 1, 1]]) {
+    const free = bits(m), want = { [a]: x, [b]: y, ...(z && { [c]: z }) }, d = W(free, want), f = fit(d), room = n_(free), list = Object.keys(want); arrange(d, E);
+    const got = list.map((id) => n_(get(d, id).days)), sum = got.reduce((p, q) => p + q, 0), what = `${m} ${JSON.stringify(want)} ${got}`;
+    ok(!clashes(d).length && E.typical(d).every((l, i) => !l.length || free[i]) && sum === Math.min(room, x + y + z) && f.need === x + y + z && f.room === room, 'never two on a day, only on free days ' + what);
+    ok(got.every((g, i) => g <= want[list[i]] && (g || room < list.length)) && list.every((id) => letters(get(d, id)) && get(d, id).want === want[id]), 'fair share, in order ' + what);
+  }
+  const short = arrange(W(bits(0b0011011), { 'r-pl': 3, 'r-full': 3 }), E); ok(n_(get(short, 'r-pl').days) === 2 && n_(get(short, 'r-full').days) === 2, 'four days for six workouts: two each');
+  short.profile.free = moreDays(freeDays(short), 6); arrange(short, E); ok(E.weekLength(short) === 6 && !clashes(short).length, 'more days: each split gets its days back');
+  // locked days do not move, the others go around
+  const fx = ['w-pls', null, 'w-plb', null, 'w-pld', null, null], lock = arrange(W(null, { 'r-pl': 3, 'r-full': 3 }, { 'r-pl': { fixed: true, days: fx } }), E);
+  ok(get(lock, 'r-pl').days.join() === fx.join() && !clashes(lock).length, 'locked days stay');
+  const side = arrange(W(bits(63), { 'r-pl': 2, 'r-full': 3 }, { 'r-pl': { fixed: true, days: [null, null, null, 'w-pls', null, 'w-plb', null] } }), E); ok(on(side, 'r-full') === '1010100', 'a split keeps rest between its own days', on(side, 'r-full'));
+  const both = W(null, { 'r-pl': 3, 'r-full': 3 }, { 'r-pl': { fixed: true, days: fx }, 'r-full': { fixed: true, days: ['w-fulla', null, 'w-fullb', null, 'w-fulla', null, null] } }); ok(clashes(both).length === 3, 'two locked splits on the same days');
+  unstack(both); ok(!clashes(both).length && get(both, 'r-pl').days.join() === fx.join() && n_(get(both, 'r-full').days) === 3, 'the second locked split moves', get(both, 'r-full').days);
+  // by hand
+  const by = arrange(W(bits(63), { 'r-pl': 3, 'r-full': 3 }), E), first = get(by, 'r-pl').days[0] ? ['r-pl', 'r-full'] : ['r-full', 'r-pl'];
+  ok(moveDay(by, first[0], 0, 1) && on(by, first[0]) === '0110100' && on(by, first[1]) === '1001010' && !clashes(by).length && letters(get(by, 'r-pl')), 'two days change places', [on(by, first[0]), on(by, first[1])]);
+  ok(moveDay(by, first[1], 5, 6) && on(by, first[1]) === '1001001' && freeDays(by)[6], 'a workout moves to a new day');
+  ok(!moveDay(by, first[0], 1, 2) && !moveDay(by, first[0], 0, 1), 'same flexible split or empty day: nothing moves');
+  const kept = [on(by, 'r-pl'), on(by, 'r-full')].join(); arrange(by, E); ok([on(by, 'r-pl'), on(by, 'r-full')].join() === kept, 'days chosen by hand stay');
+  by.plan = ['r-pl']; arrange(by, E); ok(kept.startsWith(on(by, 'r-pl')), 'also when another split leaves');
+  by.profile.byHand = false; by.plan = ['r-pl', 'r-full']; arrange(by, E); ok(!clashes(by).length && E.weekLength(by) === 6, 'and Arrange starts again');
+  const pin = W(bits(63), { 'r-pl': 3, 'r-full': 3 }); get(pin, 'r-pl').days = ['w-pls', 'w-plb', 'w-pld', null, null, null, null]; arrange(pin, E, { keep: ['r-pl'] }); ok(on(pin, 'r-pl') === '1110000' && on(pin, 'r-full') === '0001110', 'days picked in a split: the others make room', on(pin, 'r-full'));
+  ok(moreDays(bits(21), 6).map(Number).join('') === '1111110' && n_(moreDays(bits(0), 9)) === 7, 'Sunday opens last');
+  const none = freshData(E); none.plan = []; arrange(none, E); ok(n_(freeDays(none)) === 3 && !clashes(none).length, 'no split');
+  const intro = applyPlan(freshData(E), ['strength'], [0, 1, 2, 3, 4, 5], E); ok(freeDays(intro).map(Number).join('') === '1111110', 'the first launch remembers the days');
+}
+
 // schedule: T0 is a Monday. Push Pull Legs is Mon Wed Fri, Running is Tue Sat.
 const locked = splits.map((s) => ({ ...s, fixed: true })), F = (sessions, more = {}) => D(sessions, { routines: locked, ...more }); // each workout on its day
 const at0 = (day) => T0 + day * DAY, names = (data, day) => E.planned(data, at0(day)).map((x) => x.workout.id).join();
@@ -178,6 +215,10 @@ ok(E.nextUp(F([], { workouts: workouts.filter((w) => w.id !== 'w-push') }), at0(
   ok(E.planned(P([0, 'push'], [0, 'pull']), at0(0)).length === 2 && nx({ ...P(), routines: splits.map((s) => ({ ...s, days: Array(7).fill(null) })) }, 0) === null, 'two in a day, and no day at all');
   let d = P(), seq = ''; for (let i = 0; i < 60; i++) if (i % 5 === 0 || i % 7 === 3) { const p = E.nextUp(d, at0(i)); seq += p.workout.id[2]; d.sessions.push(S(i, b(80, 5), { routineId: 'r-ppl', workoutId: p.workout.id })); }
   ok('pplpplpplpplpplpplpplppl'.startsWith(seq) && seq.length > 15 && d.sessions.every((s, i) => s.workoutId === ['w-push', 'w-pull', 'w-legs'][i % 3]), 'odd days never break the order', seq);
+  const ms = (d, day, split = 'r-ppl') => E.missed(d, d.routines.find((s) => s.id === split), at0(day)).map((w) => (w ? w.id.slice(2) : '-')).join(' ');
+  ok(ms(P(), 6) === 'push - pull - legs - -' && ms(P(), 0) === '- - - - - - -' && ms(P(), 3) === 'push - pull - - - -', 'days that went by keep their workout', [ms(P(), 6), ms(P(), 3)]);
+  ok(ms(P([0, 'push']), 3) === '- - pull - - - -' && ms(P([0, 'push'], [1, 'pull']), 3) === '- - - - - - -' && ms(P([1, 'push']), 2) === '- - - - - - -' && ms(P([0, 'push'], [2, 'pull'], [4, 'legs']), 6) === '- - - - - - -', 'nothing missed when done on another day', [ms(P([0, 'push']), 3), ms(P([1, 'push']), 2)]);
+  ok(ms(F([]), 6) === '- - - - - - -', 'locked days show their own workout');
   // the boss follows its workout when the day is missed
   const x = P(); x.settings = { unit: 'kg', bodyweight: 80 }; x.calendar = {}; x.sessions = [[-7, 'push', 'bench-press'], [-5, 'pull', 'barbell-row'], [-3, 'legs', 'squat']].map(([day, id, ex]) => S(day, [[ex, 'heavy', R(80, 5, 5, 5, 5)]], { routineId: 'r-ppl', workoutId: 'w-' + id }));
   E.prepareWeek(x, E.derive(x, at0(0)), at0(0)); const key = weekKey(at0(0)), boss = { ...x.calendar[key].boss }; x.calendar[key].boss = { ...boss, ex: 'bench-press', type: 'reps', from: undefined, workout: 'w-push', due: dayKey(at0(0)) };

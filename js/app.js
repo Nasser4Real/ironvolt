@@ -3,6 +3,7 @@ import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KI
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
 import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from './account.js';
 import { freshData, load, save, accountStore, safeStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION } from './store.js';
+import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from './week.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
@@ -260,13 +261,14 @@ const letterAt = (n) => (n < 0 ? '' : n < 26 ? String.fromCharCode(65 + n) : Str
 const letterOf = (s, id) => letterAt(s.workouts.indexOf(id));
 const splitDays = (s) => s.days.filter((id) => getWorkout(id)).length;
 const lockMark = (s) => (s.fixed ? `<span class="locked" title="Locked days">${icon('lock', 15)}</span>` : '');
-const daysText = (s) => { const n = splitDays(s); return n ? `${plural(n, 'day')} a week` : 'No day planned yet'; };
+const daysText = (s) => { const n = splitDays(s); return n && n < s.want && data.plan.includes(s.id) ? `${n} of ${s.want} days a week` : n ? `${plural(n, 'day')} a week` : 'No day planned yet'; };
 // Days a week on a scale, then the days themselves. days: 7 true or false. attrs: what the actions need to find them.
 const pickedDays = (days, attrs) => `<div class="week">${days.map((on, i) => btn('pickDay', `<span class="dot pick ${on ? 'on' : ''}">${DAYS[i][0]}</span>`, 'cell', `data-day="${i}" ${attrs} aria-pressed="${!!on}" aria-label="${DAYS[i]}"`)).join('')}</div>`;
 const dayCount = (n) => `<b class="num">${n}</b> ${n === 1 ? 'day' : 'days'} a week`;
 const dayPicker = (days, attrs = '') => { const n = days.filter(Boolean).length; return `<div class="daypick"><p class="count">${dayCount(n)}</p>
   <div class="range"><input type="range" min="1" max="7" step="1" value="${n}" style="--p:${(n - 1) / 6}" data-i="dayScale" data-c="dayScale" ${attrs} aria-label="Days a week"><div aria-hidden="true">${[1, 2, 3, 4, 5, 6, 7].map((i) => `<i>${i}</i>`).join('')}</div></div>
   <div class="picked">${pickedDays(days, attrs)}</div></div>`; };
+const attrsOf = (d) => (d.free ? 'data-free="1"' : d.id ? `data-id="${d.id}"` : '');
 // Moving the scale: the usual days for this number, or one day more or less around the days chosen by hand.
 function scaleDays(days, n) {
   const usual = (k) => [0, 1, 2, 3, 4, 5, 6].map((i) => spread(k).includes(i)), count = (l) => l.filter(Boolean).length, rest = (l, i) => Math.min(...[1, 2, 3, 4, 5, 6, 7].flatMap((k) => (k === 7 || l[(i + k) % 7] || l[(i - k + 7) % 7] ? [k] : [])));
@@ -277,13 +279,48 @@ function scaleDays(days, n) {
   return out;
 }
 // Where the picked days are kept: the first launch, or a split.
-const daysOf = (d) => (d.id ? getSplit(d.id).days.map(Boolean) : [...intro.days]);
-function setDays(d, days) { if (!d.id) { intro.days = days; return; } const s = getSplit(d.id); s.days = days; refill(s, getWorkout); }
-const circles = (s) => (!s.fixed ? `<div class="week" role="img" aria-label="Training days: ${s.days.map((x, i) => x && DAYS[i]).filter(Boolean).join(', ') || 'none yet'}">${s.days.map((x) => `<span class="dot ${x ? 'any' : 'off'}"></span>`).join('')}</div>` :  `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, letterOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`);
+const daysOf = (d) => (d.free ? freeDays(data) : d.id ? getSplit(d.id).days.map(Boolean) : [...intro.days]);
+function setDays(d, days) { if (d.free) { data.profile.free = days; return; } if (!d.id) { intro.days = days; return; } const s = getSplit(d.id); s.days = days; refill(s, getWorkout); }
+const dayNames = (days) => days.map((x, i) => x && DAYS[i].slice(0, 3)).filter(Boolean).join(', ');
+// After the days of one split changed (or the days free, without s): the other splits make room. keep: its days do not move. Returns what moved.
+function makeRoom(s, keep) {
+  if (s && !s.fixed) s.want = s.days.filter(Boolean).length || undefined;
+  if (s && !data.plan.includes(s.id)) return '';
+  const was = new Map(E.followed(data).map((x) => [x, dayNames(x.days)])), f = fit(data);
+  if (f.need > f.room && s) data.profile.free = moreDays(freeDays(data), f.need);
+  arrange(data, E, { keep: s && keep ? [s.id] : [] });
+  return [...was].filter(([x, t]) => x !== s && dayNames(x.days) !== t).map(([x]) => `${x.name}: ${dayNames(x.days) || 'no day left'}.`).join(' ');
+}
+// Shares the week between these splits. Too many workouts for the days: the user chooses. False: cancelled.
+async function fitPlan(plan = data.plan) {
+  const next = { ...data, plan, profile: { ...data.profile } }, f = fit(next);
+  if (f.need > f.room) {
+    const n = Math.min(7, f.need), trial = (free) => { const d = { ...next, profile: { ...next.profile, free }, routines: JSON.parse(JSON.stringify(data.routines)) }; unstack(d); arrange(d, E); return E.followed(d).map((s) => `${esc(s.name)} ${s.days.filter(Boolean).length}`).join(', '); };
+    const c = await sheet(`${f.need} workouts, ${plural(f.room, 'day')}`, `<p class="dim">${f.need > 7 ? 'They do not all fit in one week, so each split gets fewer days. Its workouts still come in order.' : `You train ${plural(f.room, 'day')} a week, and these splits want ${f.need}. What do you prefer?`}</p>`, [
+      ...(f.room < 7 ? [['more', `<b>Train ${n} days a week</b><small>${trial(moreDays(freeDays(next), n))}</small>`, 'line row stack on']] : []),
+      ...(f.room >= f.least ? [['share', `<b>Keep my ${plural(f.room, 'day')}</b><small>${trial(freeDays(next))}</small>`, 'line row stack']] : []), ['', 'Cancel', 'text dim center']]);
+    if (!c) return false;
+    data.profile.free = c === 'more' ? moreDays(freeDays(next), n) : freeDays(next);
+  }
+  data.plan = plan; unstack(data); arrange(data, E); changed(); render(true);
+  return true;
+}
+const circles = (s) => `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, letterOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`;
 const splitNames = (s) => s.workouts.map((id) => getWorkout(id)).filter(Boolean).map((w) => { const l = letterOf(s, w.id); return `<span class="tag" style="--c:${KINDS[E.kind(w)].color}"><b>${l}</b>${esc(w.name.replace(new RegExp(` ${l}$`), ''))}</span>`; }).join(s.fixed ? '' : '<i aria-hidden="true">›</i>') || '<span>No workouts yet</span>';
 const splitBody = (s, right) => `<span class="between"><b class="name">${esc(s.name)} ${lockMark(s)}</b>${right}</span>${dayHead()}${circles(s)}<span class="names">${splitNames(s)}</span>`;
 const pickSplits = () => data.routines.map((s) => { const on = data.plan.includes(s.id);
-  return btn('follow', splitBody(s, `<span class="dim small">${daysText(s)}</span><span class="mark">${icon(on ? 'check' : 'plus', 20)}</span>`), 'card splitcard ' + (on ? 'on' : ''), `data-id="${s.id}" aria-pressed="${on}"`); }).join('');
+  const n = splitDays(s), pick = btn('follow', splitBody(s, `<span class="dim small">${daysText(s)}</span><span class="mark">${icon(on ? 'check' : 'plus', 20)}</span>`), on ? '' : 'card splitcard', `data-id="${s.id}" aria-pressed="${on}"`);
+  return !on ? pick : `<section class="card splitcard on">${pick}${s.fixed || !n ? '' : `<div class="between"><span class="dim small">Days a week</span>${stepper('perWeek', n, `data-id="${s.id}"`, `One day less of ${esc(s.name)}`, `One day more of ${esc(s.name)}`, n < 2)}</div>`}</section>`; }).join('');
+// The planned week, one line a day. Tap a workout, then a day: they change places.
+function myWeek() {
+  const week = E.typical(data), m = route().move, f = fit(data), twice = clashes(data), free = freeDays(data);
+  const row = (i, p) => { const on = m && p && m.day === i && m.split === p.split.id;
+    return btn('moveDay', `<span class="d">${DAYS[i].slice(0, 3)}</span>${p ? `${dot(p.workout, letterOf(p.split, p.workout.id))}<span class="grow"><b>${esc(p.workout.name)}</b><small>${esc(p.split.name)} ${lockMark(p.split)}</small></span>` : `<span class="dot off"></span><span class="grow dim">${free[i] ? 'Rest' : 'Not available'}</span>`}${m && !on ? icon('swap', 18) : ''}`, `day ${on ? 'on' : ''}`, `data-day="${i}" data-split="${p?.split.id || ''}" aria-pressed="${!!on}" ${p || m ? '' : 'disabled'}`); };
+  return `<section class="card"><div class="between"><h3>My week</h3>${btn('arrange', `${icon('bolt', 18)} Arrange`, 'line fit')}</div>
+    <p class="dim small">${m ? `Now tap the day for <b class="accent">${esc(getWorkout(getSplit(m.split).days[m.day]).name)}</b>.` : 'To change a day, tap a workout, then the day you want.'}</p>
+    ${twice.length ? `<div class="note warn">${icon('info', 20)}<span>Two workouts on ${twice.map((i) => DAYS[i]).join(', ')}. Tap Arrange to spread them.</span></div>` : f.need > f.room ? `<div class="note">${icon('info', 20)}<span>Your splits want ${f.need} days and you have ${f.room}, so they share them.</span></div>` : ''}
+    <div class="days">${week.map((l, i) => (l.length ? l.map((p) => row(i, p)).join('') : row(i))).join('')}</div></section>`;
+}
 const legend = () => `<div class="legend">${Object.values(KINDS).map((k) => `<span><i class="dot ${k.look}" style="--c:${k.color}"></i>${k.name}</span>`).join('')}</div>`;
 // The week as 7 colors, null for a rest day.
 const weekColors = () => E.typical(data).map((l) => (l.length ? KINDS[E.kind(l[0].workout)].color : null));
@@ -296,14 +333,15 @@ function splitBoard() {
   const now = Date.now(), t = dayOf(now), key = dayKey(now), list = E.followed(data);
   if (data.seenDay !== key) { arrowFrom = data.seenDay && t ? t - 1 : null; data.seenDay = key; persist(); } // a new day: the arrow moves
   const from = arrowFrom; arrowFrom = null;
-  const row = (s) => { const week = E.week(data, now, [s]);
+  const row = (s) => { const week = E.week(data, now, [s]), gone = E.missed(data, s, now);
     return `<div class="srow"><div class="between"><b>${esc(s.name)} ${lockMark(s)}</b><span class="dim small">${daysText(s)}</span></div><div class="week">${week.map(([p], i) => {
-      if (!p) return '<span class="dot off"></span>';
+      const g = gone[i]; // a day that went by: its workout moved on, the letter stays, faded
+      if (!p) return g ? btn('openDay', dot(g, letterOf(s, g.id), 'missed'), 'cell', `data-id="${g.id}" data-split="${s.id}" aria-label="${DAYS[i]}: ${esc(g.name)}, ${esc(s.name)}, not done"`) : '<span class="dot off"></span>';
       const st = p.session ? 'done' : i < t ? 'missed' : '', n = letterOf(s, p.workout.id);
       return btn('openDay', dot(p.workout, p.session ? icon('check', 18) : n, st), 'cell', `data-id="${p.workout.id}" data-split="${s.id}" data-due="${p.due}" data-session="${p.session?.id || ''}" aria-label="${DAYS[i]}: ${esc(p.workout.name)}, ${esc(s.name)}${p.session ? ', done' : st ? ', not done' : i === t ? ', today' : ''}"`);
     }).join('')}</div></div>`; };
   return `<section class="card"><div class="between"><h3>My splits</h3>${btn('go', `${icon('swap', 18)} Change`, 'line fit', 'data-to="plan" aria-label="Change my splits"')}</div>
-    ${list.length ? `<div class="board" style="--t:${t}">${dayHead()}<div class="scale ${from == null ? '' : 'slide'}" style="--from:${from ?? t}" aria-hidden="true"><i></i><span></span></div>${list.map(row).join('')}</div>` : '<p class="dim">Choose the splits you want to follow.</p>'}</section>`;
+    ${list.length ? `<div class="board" style="--t:${t}">${dayHead()}<div class="scale ${from == null ? '' : 'slide'}" style="--from:${from ?? t}" aria-hidden="true"><i></i><span></span></div>${list.map(row).join('')}</div>${clashes(data).length ? `<div class="note warn">${icon('info', 20)}<span>Some days have two workouts.</span>${btn('arrange', 'Arrange', 'text')}</div>` : ''}` : '<p class="dim">Choose the splits you want to follow.</p>'}</section>`;
 }
 
 // ---------- screens ----------
@@ -523,7 +561,10 @@ V.split = ({ id, edit }) => {
     ${edit ? btn('deleteSplit', 'Delete this split', 'line danger', `data-id="${s.id}"`) : ''}
   </main>`;
 };
-V.plan = () => `${head('My splits')}<main class="pad-cta"><p class="dim">Tap the splits you want to follow. You can combine several, like strength and running.</p>
+V.plan = () => `${head('My splits')}<main class="pad-cta">
+  <section class="card"><h3>Days you can train</h3>${dayPicker(freeDays(data), 'data-free="1"')}</section>
+  ${E.weekLength(data) ? myWeek() : ''}
+  <div><h2>Splits</h2><p class="dim">Tap the ones you want to follow. The app shares your days between them.</p></div>
   ${pickSplits() || '<p class="dim">No split yet. Create one in Workouts, at the top left of Home.</p>'}</main><div class="cta">${btn('back', `DONE: ${plural(E.weekLength(data), 'workout')} a week`, 'big')}</div>`;
 
 // Creating a workout: what to train, then which exercises. Nothing is saved before the last step.
@@ -898,7 +939,15 @@ const A = {
   pickDay: (d) => {
     const days = daysOf(d); days[d.day] = !days[d.day];
     if (!days.some(Boolean)) return toast('Keep at least one day.');
-    setDays(d, days); if (d.id) changed(); render(true);
+    if (d.free && !days[d.day]) {
+      const lock = E.followed(data).find((s) => s.fixed && s.days[d.day]), { least } = fit(data);
+      if (lock) return toast(`${lock.name} is locked on ${DAYS[d.day]}.`);
+      if (days.filter(Boolean).length < least) return toast(`Your plan needs at least ${plural(least, 'day')}.`);
+    }
+    if (d.id && data.plan.includes(d.id)) { const free = freeDays(data); data.profile.free = free.map((x, i) => x || days[i]); }
+    setDays(d, days);
+    const moved = d.free ? makeRoom() : d.id ? makeRoom(getSplit(d.id), true) : '';
+    if (d.id || d.free) changed(); render(true); if (moved && d.id) toast(moved);
   },
   introNext: () => (!intro.goals.length ? toast('Choose at least one goal.') : intro.days.filter(Boolean).length < intro.goals.length ? toast('Two goals need at least two days.') : introGo('training')),
   introLevel: (d) => { intro.experience = d.id; render(true); },
@@ -915,7 +964,34 @@ const A = {
     if (bw && was !== d.u && Math.abs(bw - FIRST_BW[was] * E.unitKg(was)) < 0.01) data.settings.bodyweight = FIRST_BW[d.u] * E.unitKg(d.u); // the suggested weight stays a round number
     changed(); render(true);
   },
-  follow: (d) => { toggle(data.plan, d.id); changed(); render(true); },
+  follow: async (d) => {
+    const s = getSplit(d.id), on = data.plan.includes(d.id); route().move = null;
+    if (on) { // it leaves the plan with its normal number of days, the others get theirs back
+      data.plan = data.plan.filter((id) => id !== d.id);
+      if (!s.fixed && s.want) { if (splitDays(s) !== s.want) { s.days = [0, 1, 2, 3, 4, 5, 6].map((i) => spread(s.want).includes(i)); refill(s, getWorkout); } delete s.want; }
+      arrange(data, E); changed(); render(true); return;
+    }
+    if (await fitPlan([...data.plan, d.id]) && splitDays(s)) toast(`${s.name}: ${dayNames(s.days)}.`);
+  },
+  arrange: async () => { route().move = null; data.profile.byHand = false; if (await fitPlan()) toast('Your week is arranged.'); },
+  perWeek: (d) => {
+    const s = getSplit(d.id), free = freeDays(data); route().move = null;
+    for (const x of E.followed(data)) if (!x.fixed) x.want = splitDays(x) || undefined; // what is on screen becomes what is wanted
+    if (+d.d > 0 && fit(data).need >= 7) { changed(); render(true); return toast('Your week is full. Take a day from another split first.'); }
+    s.want = Math.max(1, Math.min(7, s.want + +d.d));
+    const f = fit(data); if (f.need > f.room) data.profile.free = moreDays(free, f.need);
+    const added = DAYS.filter((_, i) => freeDays(data)[i] && !free[i]);
+    arrange(data, E); changed(); render(true); if (added.length) toast(`${added.join(', ')} added to your training days.`);
+  },
+  moveDay: (d) => {
+    const r = route(), m = r.move, day = +d.day;
+    if (!m) { if (d.split) { r.move = { day, split: d.split }; render(true); } return; }
+    r.move = null;
+    if (m.day === day) return render(true);
+    const s = getSplit(m.split), same = !s.fixed && s.days[day];
+    if (moveDay(data, m.split, m.day, day)) changed();
+    render(true); if (same) toast(`The workouts of ${s.name} follow their order. Open the split to change it.`);
+  },
   begin: () => { data.onboarded = true; intro.step = 'poster'; protectStorage(); changed(); scrollTo(0, 0); reset('home'); },
   // workout
   overview: () => { const n = E.nextUp(data); if (n) go('overview', { workoutId: n.workout.id, split: n.split.id, due: n.due }); },
@@ -1056,23 +1132,23 @@ const A = {
       ['rest', 'Rest day', 'line ' + (s.days[d.day] ? '' : 'on')], ['more', `${icon('plus', 18)} Another workout`], ['', 'Cancel', 'text dim center']]);
     if (!c) return;
     if (c === 'more') return A.splitAdd(d);
-    s.days[d.day] = c === 'rest' ? null : c; changed(); render(true);
+    s.days[d.day] = c === 'rest' ? null : c; const moved = makeRoom(s); changed(); render(true); if (moved) toast(moved);
   },
   splitAdd: async (d) => {
     const s = getSplit(d.id), day = d.day == null ? null : +d.day;
     const c = await sheet(`Add to ${s.name}`, '', [['new', `${icon('plus', 18)} Create a new workout`, 'line on'], ...data.workouts.filter((w) => !s.workouts.includes(w.id)).map((w) => [w.id, `${dot(w, '')}<span class="grow">${lineOf(w)}</span>`, 'line row']), ['', 'Cancel', 'text dim center']]);
     if (c === 'new') return go('newWorkout', { title: '', m: [], split: s.id, day, sel: [] });
-    if (c) { const text = place(s, c, day); changed(); render(true); toast(text); }
+    if (c) { const text = place(s, c, day); makeRoom(s); changed(); render(true); toast(text); }
   },
   toSplit: async (d) => {
     const left = data.routines.filter((s) => !s.workouts.includes(d.id));
     const c = await sheet('Add to a split', left.length ? '' : '<p class="dim">It is already in all your splits.</p>', [...left.map((s) => [s.id, `<b>${esc(s.name)}</b><small>${daysText(s)}</small>`, 'line left']), ['', 'Cancel', 'text dim center']]);
-    if (c) { const text = place(getSplit(c), d.id); changed(); render(true); toast(text); }
+    if (c) { const text = place(getSplit(c), d.id); makeRoom(getSplit(c)); changed(); render(true); toast(text); }
   },
-  splitX: (d) => { leave(getSplit(d.id), d.w); changed(); render(true); },
+  splitX: (d) => { leave(getSplit(d.id), d.w); makeRoom(getSplit(d.id)); changed(); render(true); },
   splitMove: (d) => { const l = getSplit(d.id).workouts, i = l.indexOf(d.w); swap(l, i, i + +d.d); if (!getSplit(d.id).fixed) refill(getSplit(d.id), getWorkout); changed(); render(true); },
   lockSplit: (d) => { const s = getSplit(d.id); if (!!s.fixed === !!d.v) return; s.fixed = !!d.v; if (!s.fixed) refill(s, getWorkout); changed(); render(true); toast(s.fixed ? 'Days locked.' : 'Days unlocked. Your workouts keep their order.'); },
-  deleteSplit: async (d) => { if (await sheet('Delete this split?', '<p class="dim">Its workouts and your history stay.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) { data.routines = data.routines.filter((s) => s.id !== d.id); data.plan = data.plan.filter((id) => id !== d.id); changed(); reset('workouts'); } },
+  deleteSplit: async (d) => { if (await sheet('Delete this split?', '<p class="dim">Its workouts and your history stay.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) { data.routines = data.routines.filter((s) => s.id !== d.id); data.plan = data.plan.filter((id) => id !== d.id); arrange(data, E); changed(); reset('workouts'); } },
   // picker
   filter: (d) => {
     filter.m = d.m;
@@ -1099,7 +1175,7 @@ const A = {
     if (mode === 'create') {
       const w = { id: uid(), name: draft.title.trim() || areaNames(draft.m) || 'My workout', items }, s = getSplit(draft.split);
       data.workouts.push(w);
-      const text = s ? place(s, w.id, draft.day) : `${w.name} created.`;
+      const text = s ? place(s, w.id, draft.day) : `${w.name} created.`; if (s) makeRoom(s);
       changed(); stack = [{ name: 'home' }, { name: 'workouts' }, ...(s ? [{ name: 'split', id: s.id }] : []), { name: 'overview', workoutId: w.id }]; render();
       return toast(text);
     }
@@ -1294,7 +1370,7 @@ const I = {
   search: (el) => { filter.q = el.value; $('#results').innerHTML = pickList(); },
   dayScale: (el) => { // drawn around the scale, so it can keep moving
     const d = el.dataset, box = el.closest('.daypick'), n = +el.value; setDays(d, scaleDays(daysOf(d), n));
-    el.style.setProperty('--p', (n - 1) / 6); box.querySelector('.count').innerHTML = dayCount(n); box.querySelector('.picked').innerHTML = pickedDays(daysOf(d), d.id ? `data-id="${d.id}"` : '');
+    el.style.setProperty('--p', (n - 1) / 6); box.querySelector('.count').innerHTML = dayCount(n); box.querySelector('.picked').innerHTML = pickedDays(daysOf(d), attrsOf(d));
   },
   set: (el) => {
     const { n, s, k } = el.dataset, sets = data.active.items[n].sets, v = parse(el.value);
@@ -1313,7 +1389,11 @@ const I = {
   },
 };
 const C = {
-  dayScale: (el) => { if (el.dataset.id) { changed(); render(true); } },
+  dayScale: (el) => {
+    const d = el.dataset; if (!d.id && !d.free) return;
+    if (d.free) { const { least } = fit(data), free = freeDays(data); data.profile.free = moreDays(free, least); if (free.filter(Boolean).length < least) toast(`Your plan needs at least ${plural(least, 'day')}.`); }
+    const moved = makeRoom(d.id && getSplit(d.id)); changed(); render(true); if (moved && d.id) toast(moved);
+  },
   draftSplit: (el) => { const r = route(); if (r.split !== el.value) { r.split = el.value; r.day = null; } },
   bw: (el) => { const v = parse(el.value); data.settings.bodyweight = v ? v * E.unitKg(U()) : null; changed(); },
   step: (el) => { const v = parse(el.value); if (!v) return render(true); ((data.settings.steps ||= {})[U()] ||= {})[el.dataset.k] = v; persist(); },
