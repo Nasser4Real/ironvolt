@@ -171,6 +171,29 @@ export function createEngine(overrides = {}, custom = []) {
     });
     return out;
   }
+  // ---------- past lifts (T.past) ----------
+  // From one-rep maxes (or weight x reps) of the big lifts, the levels of someone who trained before. Pure: the app shows it before saving.
+  // lifts: { id: { w, r } } in kg, w = extra weight for weighted pull-ups and dips. Returns null without body weight.
+  function pastLevels(lifts, bw, sex) {
+    if (!(bw > 0)) return null;
+    const P = T.past, at = (share) => { const L = P.levels, i = L.findIndex(([x]) => x > share); if (i < 0) return L.at(-1)[1]; const [a, la] = L[i - 1], [b, lb] = L[i]; return la + (lb - la) * (share - a) / (b - a); };
+    const out = { lifts: {}, parts: {}, groups: {}, strength: 0, player: 0 }, sum = {};
+    for (const [id, x] of Object.entries(lifts || {})) {
+      const e = getEx(id), gold = T.strength.gold[id]?.[sex === 'f' ? 'f' : 'm'], max = e && gold ? e1rm(x?.w ?? 0, x?.r, e, bw) : 0;
+      if (!(max > 0) || (e.equipment !== 'Bodyweight' && !(x.w > 0))) continue;
+      const share = max / bw / gold, lv = at(share);
+      out.lifts[id] = { max, ratio: max / bw, share, tier: T.strength.shares.filter((s) => share >= s - 1e-9).length, level: lv };
+      for (const [p, k] of Object.entries(e.parts)) { const m = (sum[p] ||= { k: 0, l: 0 }); m.k += k; m.l += k * lv; }
+    }
+    const list = Object.values(out.lifts);
+    if (!list.length) return null;
+    for (const [p, m] of Object.entries(sum)) out.parts[p] = Math.max(1, (m.l / m.k) * Math.min(1, m.k));
+    for (const [p, lv] of Object.entries(out.parts)) { const g = PARTS[p].bar; out.groups[g] = Math.max(out.groups[g] || 0, xpFor(T.curves.muscle, lv)); }
+    out.strength = list.reduce((a, x) => a + x.level, 0) / list.length;
+    out.player = Object.values(out.groups).reduce((a, b) => a + b, 0) * P.player;
+    return out;
+  }
+
   // Color of a big lift from the one-rep max and the body weight: 0 (grey) to 5 (gold). null if it is not one of the three.
   function strengthTier(exId, state, settings, sex) {
     const gold = T.strength.gold[exId]?.[sex === 'f' ? 'f' : 'm'], bw = settings.bodyweight, max = gold && bw ? reference(getEx(exId), state.ex[exId]?.history, [], bw) : 0;
@@ -178,10 +201,13 @@ export function createEngine(overrides = {}, custom = []) {
     const share = bw ? max / bw / gold : 0, tier = T.strength.shares.filter((x) => share >= x - 1e-9).length, next = T.strength.shares[tier];
     return { max, ratio: bw ? max / bw : 0, share, tier: max ? tier : 0, next: next && bw ? next * gold * bw : null };
   }
-  const work = (item) => item.sets.filter((s) => !s.warm);
+  const work = (item) => item.sets.filter((s) => !s.warm && !s.part); // parts: the drop or the mini-sets after a set (programs.js)
+  // The scheme of an exercise in a workout. A program sets its own range (rx.min, rx.max) on top of it.
   const schemeOf = (item, e) => {
     const s = T.schemes[item.scheme];
-    return s && s.fits.includes(e.type) ? { id: item.scheme, ...s } : { id: e.scheme, ...T.schemes[e.scheme] };
+    if (!(s && s.fits.includes(e.type))) return { id: e.scheme, ...T.schemes[e.scheme] };
+    const rx = item.rx;
+    return { id: item.scheme, ...s, ...(rx?.min != null ? { min: rx.min, max: rx.max ?? rx.min } : {}) };
   };
   const amount = (s, unit) => (unit === 'reps' ? s.r : unit === 'sec' ? s.s : (s.s || 0) / 60) || 0;
 
@@ -200,6 +226,23 @@ export function createEngine(overrides = {}, custom = []) {
     }
     const best = Object.keys(n).reduce((a, b) => (n[b] > n[a] ? b : a));
     return w.kind in n ? w.kind : n[best] ? best : 'strength';
+  }
+  // A split of several weeks: s.weeks holds the days of each week, s.start is the Monday of week 1 (dayKey). After the last week it starts again.
+  // s.days is always the week of today (syncWeeks), so everything that reads s.days sees the current week.
+  function weekNo(s, t = Date.now()) {
+    const n = s.weeks?.length || 1;
+    if (n < 2 || !s.start) return 0;
+    const k = Math.round((weekStart(t) - weekStart(new Date(`${s.start}T12:00`).getTime())) / (7 * DAY));
+    return ((k % n) + n) % n;
+  }
+  const daysAt = (s, t) => (s.weeks?.length > 1 ? s.weeks[weekNo(s, t)] : s.days);
+  // s.at: the week s.days belongs to. A change made to s.days goes back to that week first.
+  function syncWeeks(data, now = Date.now()) {
+    for (const s of data.routines) {
+      if (!(s.weeks?.length > 1)) { delete s.at; continue; }
+      if (s.at != null && s.at < s.weeks.length && s.days !== s.weeks[s.at]) s.weeks[s.at] = s.days;
+      s.at = weekNo(s, now); s.days = s.weeks[s.at];
+    }
   }
   const followed = (data) => data.plan.map((id) => data.routines.find((r) => r.id === id)).filter(Boolean);
   const madeOf = (data, split) => split.workouts.map((id) => data.workouts.find((w) => w.id === id)).filter(Boolean);
@@ -225,7 +268,7 @@ export function createEngine(overrides = {}, custom = []) {
     const day = dayOf(t), due = dayKey(t);
     return splits.flatMap((split) => {
       if (!split.fixed) return inOrder(data, split, t, now);
-      const workout = split.days[day] && data.workouts.find((w) => w.id === split.days[day]);
+      const days = daysAt(split, t), workout = days[day] && data.workouts.find((w) => w.id === days[day]);
       if (!workout) return [];
       const session = data.sessions.find((s) => (s.due ? s.due === due && s.routineId === split.id : s.workoutId === workout.id && dayKey(s.end) === due));
       return [{ split, workout, day, due, session }];
@@ -320,8 +363,31 @@ export function createEngine(overrides = {}, custom = []) {
     const closeRun = (why) => { if (run) { run.end = why; run = null; grace = 0; } };
     const runAlive = (t) => run && activeDays(run.start, t, pauses) <= T.run.maxDays;
 
+    // Past lifts: at the time they were logged, the levels go up to what they give (never down). The one-rep maxes join the history.
+    let past = data.past?.at ? pastLevels(data.past.lifts, data.past.bw, data.past.sex ?? data.profile?.sex) : null;
+    function applyPast() {
+      const t = data.past.at, k = T.past.share;
+      decayTo(t);
+      const raise = (x, xp) => { x.peak = Math.max(x.peak, xp); x.xp = Math.max(x.xp, xp * k); if (x.last == null || x.last < t) x.last = t; };
+      for (const [p, lv] of Object.entries(past.parts)) raise(parts[p], xpFor(T.curves.muscle, lv));
+      for (const [g, xp] of Object.entries(past.groups)) raise(muscles[g], xp);
+      traits.strength = Math.max(traits.strength, xpFor(T.curves.trait, past.strength) * k);
+      bonus += Math.max(0, past.player * k - playerXp());
+      for (const [id, x] of Object.entries(past.lifts)) {
+        const rec = (ex[id] ||= { xp: 0, best: 0, first: 0, sessions: 0, max: {}, history: [] }), set = { w: data.past.lifts[id].w ?? 0, r: data.past.lifts[id].r };
+        rec.history.push({ t, id: 'past', scheme: 'past', past: true, best: x.max, total: 0, sets: [set] });
+        rec.best = Math.max(rec.best, x.max); rec.first ||= x.max; rec.sessions = Math.max(1, rec.sessions);
+        rec.xp = Math.max(rec.xp, xpFor(T.curves.exercise, x.level) * k);
+        for (const key of ['w', 'r']) if (set[key] > (rec.max[key] || 0)) rec.max[key] = set[key];
+        if (set.w > 0 && set.r > 0) rec.max.bodyweight = Math.max(rec.max.bodyweight || 0, set.w / data.past.bw);
+      }
+      const snap = snapshot();
+      for (const sk of skillList) if (!unlocked[sk.id] && skillProgress(sk, { ex, snap }) >= 1) unlocked[sk.id] = t;
+      past = null;
+    }
     const sessions = [...data.sessions].sort((a, b) => a.end - b.end);
     for (const s of sessions) {
+      if (past && s.end >= data.past.at) applyPast();
       decayTo(s.end);
       if (run && !runAlive(s.end) && s.slot != null) closeRun('lost');
       if (!run && s.slot != null) {
@@ -504,6 +570,7 @@ export function createEngine(overrides = {}, custom = []) {
       if (runDone) closeRun('done');
     }
 
+    if (past) applyPast();
     decayTo(now);
     if (run && !runAlive(now)) closeRun('lost');
     const snap = snapshot();
@@ -647,7 +714,47 @@ export function createEngine(overrides = {}, custom = []) {
     out.weight = Math.max(e.equipment === 'Barbell' ? s.bar[settings.unit] * u : grid, Math.floor(kg / grid + 1e-6) * grid);
     out.why = 'Starting guess. Change it if it feels too light or too heavy.';
   }
+  // ---------- ready-made programs (programs.js) ----------
+  // The one-rep max a share is taken from: the one typed in the program, or else the one estimated from the sets.
+  // self: the max of this exercise itself (the opposite stance deadlift), or the deadlift until it has one.
+  function maxFor(of, e, state, settings) {
+    const bw = settings.bodyweight, est = (id) => (getEx(id) ? reference(getEx(id), state.ex[id]?.history || [], [], bw) : 0);
+    if (of === 'self') { const own = est(e.id); if (own) return { kg: own, of: 'self', set: false }; of = 'deadlift'; }
+    const typed = settings.maxes?.[of], kg = typed || est(T.rx.maxes[of]);
+    return kg ? { kg, of, set: !!typed } : null;
+  }
+  // A set at a share of a one-rep max: the weight in the middle of the range, rounded like the sheet.
+  function percentDay(e, item, state, settings) {
+    const rx = item.rx, m = maxFor(rx.of, e, state, settings);
+    if (!m) return null;
+    const grid = T.rx.round[settings.unit] * unitKg(settings.unit), round = (kg) => Math.max(grid, Math.round(kg / grid + 1e-9) * grid);
+    const [a, b = a] = rx.pct, scheme = schemeOf(item, e), n = item.sets || scheme.sets;
+    return { e, scheme, sets: n, min: scheme.min, max: scheme.max, unit: 'reps', weight: round(m.kg * (a + b) / 2), fill: Array(n).fill(scheme.min), aim: null, kind: 'share', fixed: true,
+      share: { a, b, lo: round(m.kg * a), hi: round(m.kg * b), max: m.kg, of: m.of, set: m.set },
+      why: m.set ? `From the one-rep max of the program.` : `From your estimated one-rep max. Type your real max in the split.` };
+  }
+  // What a program adds around the sets: warm-ups, the drop or the mini-sets after a set, and the prescription to show.
+  function dress(out, item, settings) {
+    const rx = item.rx;
+    if (!rx) return out;
+    out.rx = rx;
+    const u = unitKg(settings.unit), grid = step(out.e, 'any', settings) * u, W = out.weight, loaded = W != null && ['weight', 'carry', 'assist'].includes(out.e.type) && out.e.type !== 'assist';
+    const down = (kg) => Math.max(grid, Math.floor(kg / grid + 1e-6) * grid), X = T.rx.warmup;
+    if (rx.warm) out.warmups = Array.from({ length: rx.warm }, (_, i) => {
+      const share = rx.warm === 1 ? X.one : X.from + (X.to - X.from) * i / (rx.warm - 1);
+      return { w: loaded ? Math.max(out.e.equipment === 'Barbell' ? T.start.bar[settings.unit] * u : 0, down(W * share)) : W, r: out.unit === 'reps' ? X.reps[Math.min(i, X.reps.length - 1)] : null, s: out.unit === 'sec' ? Math.round(out.min / 2) : null };
+    });
+    const t = rx.tech, on = (i) => !t.last || i === out.sets - 1;
+    if (t?.kind === 'drop') out.parts = Array.from({ length: out.sets }, (_, i) => (on(i) ? [{ kind: 'drop', w: loaded ? down(W * (1 - (t.cut[0] + t.cut[1]) / 2)) : W, r: t.reps || out.min }] : []));
+    if (t?.kind === 'myo') out.parts = Array.from({ length: out.sets }, (_, i) => (on(i) ? t.mini.map((r) => ({ kind: 'myo', w: W, r })) : []));
+    return out;
+  }
   function plan(exId, item, state, settings, now) {
+    const e = getEx(exId);
+    if (item.rx?.pct) { const d = percentDay(e, item, state, settings); if (d) return dress(d, item, settings); }
+    return dress(planOf(exId, item, state, settings, now), item, settings);
+  }
+  function planOf(exId, item, state, settings, now) {
     const e = getEx(exId), now_ = state.programs?.find((p) => p.ex === exId && !p.end && p.done < (T.programs[p.kind].perWeek === 1 ? Infinity : p.size) && !(T.programs[p.kind].perWeek === 1 && p.lastWeek === weekKey(now)));
     if (now_) return programDay(now_, e, settings);
     const scheme = T.schemes[item.scheme]?.program ? schemeOf({}, e) : schemeOf(item, e);
@@ -704,6 +811,13 @@ export function createEngine(overrides = {}, custom = []) {
     const padded = Array.from({ length: nSets }, (_, i) => at[i] ?? at[at.length - 1]), more = (plus, why, top = Infinity) => {
       out.fill = padded.map((v) => Math.round(v)); out.aim = out.fill.map((v) => Math.min(Math.max(v, top), v + plus)); out.why = why; out.more = true;
     };
+    if (scheme.open) { // AMRAP: beat the reps of last time. With a weight: well over the minimum, the weight goes up
+      const top = Math.round(Math.max(scheme.min, ...at));
+      if (e.type === 'weight' && W != null && top >= scheme.min + T.rx.amrapUp) {
+        Object.assign(out, { weight: W + inc, fill: Array(nSets).fill(scheme.min), kind: 'up', why: 'Many reps last time: weight goes up.' });
+      } else Object.assign(out, { fill: Array(nSets).fill(top), aim: Array(nSets).fill(top + 1), more: true, kind: 'same', why: 'As many as you can: beat last time.' });
+      return out;
+    }
     if (reached) {
       out.kind = 'up';
       if (e.type === 'weight' && scheme.unit === 'reps') {
@@ -988,6 +1102,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, pastLevels, weekNo, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

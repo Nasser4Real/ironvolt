@@ -1,6 +1,7 @@
 // Saves everything on the phone (IndexedDB) and handles backup files.
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, INSTEAD, EASIER } from './config.js';
-import { dayKey, spread, canDo } from './engine.js';
+import { dayKey, spread, canDo, weekKey } from './engine.js';
+import { PW2 } from './programs.js';
 export { canDo };
 
 // 'ironvolt' is the first name of the app. It stays here and in the backup files: another name would lose the data already on the phones.
@@ -107,6 +108,50 @@ export function applyPlan(data, goals, when, engine, me = {}) {
     if (p.highrep) data.workouts.filter((w) => s.workouts.includes(w.id)).forEach((w) => w.items.forEach((i) => { if (i.scheme === 'heavy') i.scheme = 'highrep'; }));
   }
   return data;
+}
+
+// ---- READY-MADE PROGRAMS (programs.js) ----------------------------------------------
+export const PROGRAMS = [PW2];
+const LIFTS = { SQ: 'squat', BP: 'bench', DL: 'deadlift', OHP: 'ohp', SELF: 'self' };
+// "3-4 min" -> [180, 240] seconds. "0min" -> [0, 0]. "N/A" -> null.
+const restOf = (t) => { const m = String(t).match(/(\d+(?:\.\d+)?)(?:\s*-\s*(\d+(?:\.\d+)?))?\s*min/); return m ? [m[1] * 60, (m[2] ?? m[1]) * 60] : null; };
+// One line of a program as an exercise of a workout: { ex, scheme, sets, rx }. rx keeps what the sheet says.
+export function rxItem(line, P, T) {
+  const [ex, shown, warm, setsText, repsText, share, rpe, rest] = line.split('|').map((x) => x.trim());
+  let name = shown, group, m;
+  if ((m = name.match(/^([A-Z]\d): (.*)$/))) [, group, name] = m;
+  const optional = /\(optional\)/i.test(name), each = /each/.test(setsText + repsText), r = repsText.replace(/\s*each$/, '');
+  name = name.replace(/\s*\(optional\)/i, '');
+  const rx = { name, text: r, warm: +warm || 0, rest: restOf(rest), ...(rpe ? { rpe } : {}), ...(each ? { each } : {}), ...(group ? { group } : {}), ...(optional ? { optional } : {}) };
+  const range = (a, b = a) => { rx.min = +a; rx.max = +b; };
+  let scheme = null;
+  if ((m = r.match(/^(\d+)(?:-(\d+))?\s*sec$/))) { scheme = 'hold'; range(m[1], m[2]); }
+  else if (/^AMRAP$/i.test(r)) { scheme = 'amrap'; range(1); }
+  else if ((m = r.match(/^(\d+)\+$/))) { scheme = 'amrap'; range(m[1]); }
+  else if ((m = r.match(/^(\d+)(?:-(\d+))?\(\+([\d+]+)\)$/))) { range(m[1], m[2]); rx.tech = { kind: 'myo', mini: m[3].split('+').map(Number), ...(P.myoLast?.includes(r) ? { last: true } : {}) }; }
+  else if ((m = r.match(/^(\d+)\/(\d+)\/(\d+)$/))) { range(+m[1] + +m[2] + +m[3]); rx.tech = { kind: 'partials', parts: m.slice(1).map(Number) }; }
+  else if ((m = r.match(/^(\d+)\/(\d+)$/))) {
+    const d = P.drops?.[r];
+    if (d) { range(m[1]); rx.tech = { kind: 'drop', reps: +m[2], cut: [d[0], d[1]], ...(d[2] === 'last' ? { last: true } : {}) }; } else { range(+m[1] + +m[2]); rx.tech = { kind: 'pair', parts: [+m[1], +m[2]] }; }
+  } else if ((m = r.match(/^(\d+)(?:-(\d+))?(\s*DS)?$/))) { range(m[1], m[2]); if (m[3]) rx.tech = { kind: 'drop', cut: [...T.rx.drop], last: true }; }
+  else throw new Error(`Unknown reps in the program: ${r}`);
+  if ((m = share.match(/^([A-Z]+)\s+([\d.]+)(?:-([\d.]+))?$/))) { rx.of = LIFTS[m[1]]; rx.pct = [m[2] / 100, (m[3] ?? m[2]) / 100]; }
+  // The rule: one of the named ranges when it is the same (Heavy, Pump...), else its own range or exact reps.
+  const named = Object.entries(T.schemes).find(([, x]) => x.unit === 'reps' && !x.own && !x.program && x.min === rx.min && x.max === rx.max && x.fits.includes('weight'));
+  scheme ||= rx.pct ? 'percent' : named ? named[0] : rx.min === rx.max ? 'exact' : 'range';
+  return { ex, scheme, sets: parseInt(setsText, 10) || 1, rx };
+}
+// Adds a program: its workouts, and one locked split of several weeks that starts this week.
+export function addProgram(data, P, engine, now = Date.now()) {
+  const id = `${P.id}-${now.toString(36)}`, workouts = [];
+  const weeks = P.weeks.map((week, k) => week.map((day, i) => {
+    if (!day) return null;
+    const w = { id: `${id}-${k + 1}-${i + 1}`, name: `W${k + 1} ${day.name}`, items: day.items.map((line) => rxItem(line, P, engine.T)).filter((x) => engine.getEx(x.ex)) };
+    workouts.push(w); return w.id;
+  }));
+  const split = { id, name: P.name, program: P.id, workouts: workouts.map((w) => w.id), weeks, days: weeks[0], at: 0, fixed: true, start: weekKey(now) };
+  data.workouts.push(...workouts); data.routines.push(split);
+  return split;
 }
 
 // Version 3 added these.
@@ -219,6 +264,7 @@ export function readBackup(text, engine) {
     throw new Error('This backup is damaged.');
   }
   try { d = migrate(d, engine); } catch { throw new Error('This backup is damaged.'); }
+  if (d.past != null && !(d.past.at > 0 && d.past.bw > 0 && d.past.lifts && typeof d.past.lifts === 'object')) d.past = null; // past lifts (TUNING.past): dropped if damaged
   if (!Array.isArray(d.plan) || d.routines.some((r) => !Array.isArray(r.workouts) || !Array.isArray(r.days))) throw new Error('This backup is damaged.');
   return { ...base, ...d, settings: { ...base.settings, ...d.settings }, profile: { ...base.profile, ...d.profile } };
 }

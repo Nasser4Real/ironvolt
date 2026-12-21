@@ -2,7 +2,7 @@
 // /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
 import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, spread } from '../js/engine.js';
 import { fakeHistory, fakeSession } from '../js/dev.js';
-import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION } from '../js/store.js';
+import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION, PROGRAMS, rxItem, addProgram } from '../js/store.js';
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from '../js/week.js';
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
@@ -569,6 +569,50 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   ok(/Dumbbell Bench Press/.test(g(two, 'bench-press', 'heavy').why), 'most recent first');
   ok(g(bench, 'leg-curl', 'highrep').kind !== 'estimate', 'nothing to go by: no estimate');
   ok(g(bench, 'weighted-pull-up', 'heavy').kind !== 'estimate' || g(bench, 'weighted-pull-up', 'heavy').weight > 0, 'never a negative extra weight');
+}
+// ---- ready-made programs (programs.js): every line reads, weights from a share of the max, several weeks ----
+{
+  const P = PROGRAMS.find((x) => x.id === 'pw2');
+  ok(P.weeks.length === 12 && P.weeks.every((w) => w.length === 7), 'pw2: 12 weeks of 7 days');
+  for (const w of P.weeks) for (const d of w) if (d) for (const l of d.items) {
+    let it = null; try { it = rxItem(l, P, E.T); } catch (err) { ok(false, 'pw2 line reads', l); continue; }
+    ok(!!E.getEx(it.ex) && E.schemeOf(it, E.getEx(it.ex)).id === it.scheme, 'pw2 exercise fits its rule', l);
+  }
+  const R = (l) => rxItem(l, P, E.T);
+  ok(R('leg-curl|Leg curl|1|3|10/15||10|2-3 min').rx.tech.kind === 'drop' && R('x|Neck|0|3|10/10||8|1-2 min').rx.tech.kind === 'pair', 'a/b: dropset or two parts');
+  ok(R('cable-lateral-raise|Egyptian lateral raise|0|3|8-10(+4+4)||10|1-2 min').scheme === 'mid', '8-10 is the Mid-rep rule');
+  ok(R('cable-fly|A1: Pec flye (Optional)|0|3|15-25||8|0min').rx.group === 'A1' && R('cable-fly|A1: Pec flye (Optional)|0|3|15-25||8|0min').rx.optional && R('cable-fly|Pec|0|3|15-25||8|0min').scheme === 'range', 'superset, optional, own range');
+  const S = { unit: 'kg', maxes: { squat: 140, bench: 130, deadlift: 200, ohp: 80 } }, st = E.derive(freshData(E), T0);
+  const sq = E.suggest('squat', R('squat|Back squat|4|1|2|SQ 82.5-87.5|7|3-4 min'), st, S);
+  ok(sq.weight === 120 && sq.share.lo === 115 && sq.share.hi === 122.5 && sq.sets === 1 && sq.min === 2 && sq.warmups.length === 4, 'squat at 82.5-87.5% of 140: 115-122.5, 120 in the middle', sq);
+  const lb = E.suggest('bench-press', R('bench-press|Bench|0|2|6|BP 75-80|7|1-2 min'), st, { unit: 'lb', maxes: { bench: 300 * LB } });
+  near(lb.share.lo / LB, 225, 'bench 75% of 300 lb: 225 lb'); near(lb.share.hi / LB, 240, 'bench 80% of 300 lb: 240 lb');
+  const ds = E.suggest('leg-curl', R('leg-curl|Leg curl|1|3|12-15 DS||7|1-2 min'), st, S);
+  ok(ds.parts.length === 3 && !ds.parts[0].length && ds.parts[2][0].kind === 'drop', 'DS: a drop after the last set only');
+  const d = freshData(E), s = addProgram(d, P, E, T0);
+  ok(s.weeks.length === 12 && s.fixed && s.start === dayKey(T0) && d.workouts.filter((w) => s.workouts.includes(w.id)).length === 66, 'pw2 split: 12 weeks, 66 workouts');
+  d.plan = [s.id];
+  const names = (t) => E.planned(d, t).map((p) => p.workout.name);
+  ok(names(T0)[0] === 'W1 Full Body 1' && names(T0 + 7 * DAY)[0] === 'W2 Legs 1' && names(T0 + 12 * 7 * DAY)[0] === 'W1 Full Body 1', 'pw2: week 2 after week 1, week 1 again after week 12');
+  E.syncWeeks(d, T0 + 7 * DAY); ok(s.days === s.weeks[1] && s.at === 1, 'the days of this week');
+  s.days[2] = null; E.syncWeeks(d, T0 + 14 * DAY); ok(s.weeks[1][2] === null && s.days === s.weeks[2], 'a change goes back to its week');
+}
+// ---- past lifts: strength standards give back part of the levels ----
+{
+  const P = (l, bw = 80, sex = 'm') => E.pastLevels(l, bw, sex);
+  ok(P({ squat: { w: 100, r: 1 } }, null) === null && P({}) === null, 'past: nothing without body weight or lifts');
+  const gold = P({ squat: { w: 80 * 2.83, r: 1 } }), grey = P({ squat: { w: 40, r: 1 } });
+  near(gold.lifts.squat.level, 22, 'gold squat: level 22, the gold color'); ok(gold.lifts.squat.tier === 5 && grey.lifts.squat.tier === 0, 'past: tiers grey to gold');
+  ok(P({ squat: { w: 100, r: 1 } }, 80, 'f').lifts.squat.level > P({ squat: { w: 100, r: 1 } }).lifts.squat.level, 'past: same lift, stronger for a woman');
+  ok(P({ squat: { w: 100, r: 1 } }, 60).lifts.squat.level > P({ squat: { w: 100, r: 1 } }, 100).lifts.squat.level, 'past: same lift, stronger for a lighter body');
+  const all = P({ deadlift: { w: 200, r: 1 } });
+  ok(all.parts.hamstrings > all.parts.calves && all.parts.calves > 0, 'past: holding muscles get less');
+  ok(P({ 'weighted-pull-up': { w: 0, r: 10 } }).lifts['weighted-pull-up'].max > 80, 'past: pull-ups count the body');
+  const d = freshData(E), at0 = T0 - 3 * DAY; d.past = { at: at0, bw: 80, sex: 'm', lifts: { squat: { w: 140, r: 1 }, 'bench-press': { w: 100, r: 1 } } };
+  const s0 = E.derive(freshData(E), T0), s1 = E.derive(d, T0);
+  ok(s1.parts.quads.level > s0.parts.quads.level && s1.parts.quads.peak >= s1.parts.quads.level && s1.player.level > 1 && s1.traits.strength.level > 1, 'past: levels come back', s1.parts.quads);
+  ok(s1.ex.squat.best === 140 && E.suggest('squat', { ex: 'squat', scheme: 'heavy' }, s1, KG).weight >= 100, 'past: the weights start from the max');
+  ok(!!s1.unlocked['squat-kg140'] || Object.keys(s1.unlocked).some((k) => k.startsWith('squat')), 'past: strength skills unlocked');
 }
 const t = Date.now(); const at = (w) => E.derive(D(sim.slice(0, w * 4)), T0 + w * 7 * DAY);
 for (const w of [1, 2, 4, 12, 26, 52]) { const x = at(w); out(`week ${w}: player ${x.player.level} ${x.player.rank} |`, Object.entries(x.parts).map(([k, m]) => k + ' ' + m.level).join(', '), '|', Object.entries(x.traits).map(([k, m]) => k + ' ' + m.level).join(', '), '| bench', x.ex['bench-press'] && E.level(x.ex['bench-press'].xp, E.getEx('bench-press').curve).level); }

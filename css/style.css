@@ -161,3 +161,12 @@ summary::after { content: '+'; margin-left: auto; font-size: 22px; color: var(--
 .slimseg button { display: grid; } .slimseg small { font-weight: 400; opacity: .8; } .list .offer { margin-top: -2px; border-color: var(--accent); }
 /* A workout of a split: its letter and its name in one rectangle. */
 .tag { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 3px 10px 3px 8px; border-radius: 8px; line-height: 1.2; color: var(--text); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); } .tag b { color: var(--c); font-weight: 850; }
+/* Programs (programs.js): what the sheet says under the target, supersets, parts of a set, weeks and one-rep maxes */
+small.rx { display: block; color: var(--cyan, #2fe0ff); font-size: 13px; line-height: 1.35; }
+.grp { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 6px; font-size: 12px; font-weight: 800; color: #0b0d05; background: var(--accent); vertical-align: 1px; } .grp.opt { color: var(--dim); background: var(--card2); border: 1px solid var(--line); font-weight: 650; }
+.no.part { color: var(--cyan, #2fe0ff); font-size: 14px; }
+.weeks { display: flex; flex-wrap: wrap; gap: 6px; } .weeks .chip { min-width: 44px; justify-content: center; } .weeks .chip.now { box-shadow: inset 0 -3px 0 var(--accent); }
+.maxes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .unitbox { position: relative; } .unitbox span { position: absolute; right: 12px; top: 0; bottom: 0; display: grid; place-items: center; color: var(--dim); font-size: 14px; pointer-events: none; }
+/* Past lifts */
+.pastrows { display: grid; gap: 8px; } .pastrow { display: grid; grid-template-columns: 1fr 104px 92px; gap: 8px; align-items: center; } .pastrow b { font-size: 15px; } .pastrow input { padding-right: 38px; }
+#pastPreview .chips { display: flex; flex-wrap: wrap; gap: 6px; }

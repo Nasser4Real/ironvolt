@@ -289,6 +289,9 @@ const ROWS = [
   ["crab-walk", "Crab Walk", "hold", "Bodyweight", "triceps", "glutes,reardelt", "hold"],
   ["inchworm", "Inchworm", "body", "Bodyweight", "abs", "chest,frontdelt", "bodyweight"],
   ["l-sit-hold", "L-Sit Hold", "hold", "Bodyweight", "abs", "quads,triceps", "hold"],
+  ["wall-slide", "Wall Slide", "body", "Bodyweight", "lowertraps", "rotatorcuff,frontdelt", "bodyweight"],
+  ["neck-flexion-extension", "Neck Flexion and Extension", "body", "Bodyweight", "uppertraps", "", "bodyweight"],
+  ["lateral-raise-hold", "Lateral Raise Hold", "carry", "Dumbbell", "sidedelt", "uppertraps", "hold"],
   ["seated-knee-tuck", "Seated Knee Tuck", "body", "Bodyweight", "abs", "obliques", "bodyweight"],
   ["side-plank-hip-dip", "Side Plank Hip Dip", "body", "Bodyweight", "obliques", "abs,glutes", "bodyweight"],
   ["copenhagen-plank", "Copenhagen Plank", "hold", "Bodyweight", "adductors,obliques", "abs", "hold"],
@@ -336,6 +339,15 @@ const NO_ART = ['cable-external-rotation', 'side-lying-external-rotation', 'band
 const list = (text) => (text ? text.split(',') : []);
 // Our own pixel-art frames, made from the 3D model in lab/ (img/ex/<id>/1.webp ... N.webp): one repetition,
 // played in a loop. size: the picture in pixels; seconds: the length of the repetition.
-// Look of the frames (lab Look menus): gym tiles, cast shadow, black bumper plates, black VOLTT shorts; zoom 55.
-export const OWN_ART = { 'bench-press': { frames: 16, size: [161, 138], seconds: 2.6 } };
+// Our own pixel art (made in lab/): img/ex/<id>/move.webp plays one repetition in a loop, 1.webp is its still.
+// Look (lab Look menus): gym tiles, cast shadow, black bumper plates, black VOLTT shorts; zoom 55, 16 frames.
+export const OWN_ART = {
+  'bench-press': { frames: 16, size: [161, 138], seconds: 2.6 },
+  'incline-bench-press': { frames: 16, size: [161, 152], seconds: 2.6 },
+  'decline-bench-press': { frames: 16, size: [161, 137], seconds: 2.6 },
+  'dumbbell-bench-press': { frames: 16, size: [161, 122], seconds: 2.6 },
+  'incline-dumbbell-press': { frames: 16, size: [161, 136], seconds: 2.6 },
+  'dumbbell-fly': { frames: 16, size: [161, 119], seconds: 2.6 },
+  'push-up': { frames: 16, size: [162, 80], seconds: 2.6 },
+};
 export const EXERCISES = ROWS.map(([id, name, type, equipment, main, helps, category, minor]) => ({ id, name, type, equipment, main: list(main), helps: list(helps), minor: list(minor), category, art: !NO_ART.includes(id) || !!OWN_ART[id], own: OWN_ART[id] || null }));

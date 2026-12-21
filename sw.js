@@ -2,7 +2,7 @@
 // App files: newest version when online, saved copy otherwise. Illustrations: saved once.
 const APP = 'app-v1', IMG = 'img-v1';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/style.css', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
-  'js/app.js', 'js/account.js', 'js/art.js', 'js/bossfight.js', 'js/bossworlds.js', 'js/config.js', 'js/cutscene.js', 'js/dev.js', 'js/intro.js', 'js/body.js', 'js/engine.js', 'js/exercises.js', 'js/sfx.js', 'js/store.js', 'js/week.js', 'js/families.js',
+  'js/app.js', 'js/account.js', 'js/art.js', 'js/bossfight.js', 'js/bossworlds.js', 'js/config.js', 'js/cutscene.js', 'js/dev.js', 'js/intro.js', 'js/body.js', 'js/engine.js', 'js/exercises.js', 'js/sfx.js', 'js/store.js', 'js/week.js', 'js/families.js', 'js/programs.js',
   ...['squatzilla', 'squatzilla-roar', 'rustking', 'rustking-roar', 'rustking-shade', 'benchkong', 'benchkong-roar', 'benchkong-shade', 'sergeant', 'sergeant-roar', 'sergeant-shade', 'reaper', 'reaper-roar', 'reaper-shade', 'nukem', 'nukem-roar', 'nukem-shade', 'barserker', 'barserker-roar', 'barserker-shade', 'regieleki', 'regieleki-roar', 'regieleki-shade', 'quagmire', 'quagmire-roar', 'quagmire-shade', 'bravo', 'bravo-roar', 'bravo-shade', 'strongbob', 'strongbob-roar', 'strongbob-shade', 'chunlegs', 'chunlegs-roar', 'chunlegs-shade', 'stretch', 'stretch-roar', 'stretch-shade', 'mewtwo', 'mewtwo-roar', 'mewtwo-shade', 'mewtwo-bar', 'floor', 'room0l', 'room0r', 'room1l', 'room1r', 'room2l', 'room2r', 'room3l', 'room3r'].map((n) => `img/boss/${n}.webp`)];
 
 self.addEventListener('install', (e) => {

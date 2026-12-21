@@ -123,8 +123,22 @@ export const TUNING = {
     load: { at: 0.6, value: 0.4, slope: 2 }, // strength of a set: 0.4 at 60% of the one-rep max, full from 90%. Heavy weights build more strength [6] [13]
     skillRate: 0.5,        // life skill XP for each strength XP
     // Color of the three big lifts: one-rep max / body weight. gold: an elite lifter. shares: blue, turquoise, violet, pink, gold
-    gold: { squat: { m: 2.83, f: 2.26 }, 'bench-press': { m: 1.95, f: 1.35 }, deadlift: { m: 3.25, f: 2.66 } },
+    // Close to the usual strength standards (StrengthLevel, ExRx). Weighted pull-up and dip: body weight + extra weight.
+    gold: { squat: { m: 2.83, f: 2.26 }, 'bench-press': { m: 1.95, f: 1.35 }, deadlift: { m: 3.25, f: 2.66 },
+      'overhead-press': { m: 1.35, f: 0.95 }, 'barbell-row': { m: 1.75, f: 1.25 }, 'weighted-pull-up': { m: 1.85, f: 1.45 }, 'weighted-dip': { m: 2.15, f: 1.6 } },
     shares: [0.35, 0.5, 0.65, 0.8, 1],
+  },
+
+  // ---- PAST LIFTS: a new user who trained before logs a one-rep max (or weight x reps) of the big lifts, and gets back part of the levels ----
+  // Each lift gets a color from its share of gold (strength.shares), and a level from that share: the same colors as the muscle levels (TIERS).
+  // [share of gold, level]: 0 grey 1, 0.35 blue 3, 0.5 turquoise 6, 0.65 violet 10, 0.8 pink 15, 1 gold 22. Above gold it keeps climbing a little.
+  past: {
+    lifts: ['bench-press', 'squat', 'deadlift', 'overhead-press', 'barbell-row', 'weighted-pull-up', 'weighted-dip'],
+    levels: [[0, 1], [0.35, 3], [0.5, 6], [0.65, 10], [0.8, 15], [1, 22], [1.25, 26]],
+    // A muscle gets the average level of the lifts that train it (main 1, helping 0.5, holding still 0.25),
+    // times its share of training (sum of those shares, at most 1): the calves only hold the deadlift, so they get a quarter.
+    share: 0.8,   // the levels come back at this share of their XP. The rest comes back fast with training (growth.regain): the best XP ever is the full level
+    player: 1,    // player XP: the XP of the muscle groups, times this
   },
 
   // ---- LEVEL CURVES: total XP for level n = base * (n - 1) ^ power ------------
@@ -184,6 +198,20 @@ export const TUNING = {
     hold:       { name: 'Hold',       unit: 'sec',  sets: 3, min: 20, max: 60, rest: 60,  add: 5, fits: ['hold', 'carry'] },
     stretch:    { name: 'Stretch',    unit: 'sec',  sets: 2, min: 30, max: 60, rest: 15,  add: 5, fits: ['hold'] },
     steady:     { name: 'Steady',     unit: 'min',  sets: 1, min: 15, max: 45, rest: 0,   add: 2, fits: ['cardio'] },
+    // More rep ranges, used by the ready-made programs (programs.js). Same rule as Heavy and High-rep.
+    low:        { name: 'Low-rep',    unit: 'reps', sets: 3, min: 6,  max: 8,  rest: 150, fits: ['weight', 'assist', 'body'], more: true },
+    mid:        { name: 'Mid-rep',    unit: 'reps', sets: 3, min: 8,  max: 10, rest: 120, fits: ['weight', 'assist', 'body'], more: true },
+    moderate:   { name: 'Moderate',   unit: 'reps', sets: 3, min: 10, max: 12, rest: 90,  fits: ['weight', 'assist', 'body'], more: true },
+    pump:       { name: 'Pump',       unit: 'reps', sets: 3, min: 12, max: 15, rest: 75,  fits: ['weight', 'assist', 'body'], more: true },
+    burn:       { name: 'Burn',       unit: 'reps', sets: 3, min: 15, max: 20, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
+    endurance:  { name: 'Endurance',  unit: 'reps', sets: 2, min: 20, max: 30, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
+    // Set by a program for one exercise (its own min and max): any other range, or one exact number of reps (min = max).
+    // Exact: when every set gets all its reps, the weight goes up. AMRAP: as many reps as you can, at least min (open: no top).
+    range:      { name: 'Range',      unit: 'reps', sets: 3, min: 8,  max: 12, rest: 90,  fits: ['weight', 'assist', 'body'], own: true },
+    exact:      { name: 'Exact reps', unit: 'reps', sets: 3, min: 8,  max: 8,  rest: 120, fits: ['weight', 'assist', 'body'], own: true },
+    amrap:      { name: 'AMRAP',      unit: 'reps', sets: 1, min: 1,  max: 1,  rest: 180, fits: ['weight', 'assist', 'body'], own: true, open: true },
+    // The weight is a share of a one-rep max (programs.js), the reps are exact. No double progression: the program goes up by itself.
+    percent:    { name: 'Share of max', unit: 'reps', sets: 3, min: 5, max: 5, rest: 180, fits: ['weight'], own: true, program: true },
     // The programs below. Never proposed as a normal scheme.
     smolovjr:   { name: 'Smolov Jr',  unit: 'reps', sets: 6, min: 3,  max: 6,  rest: 180, program: true, fits: ['weight'] },
     five31:     { name: '5/3/1',      unit: 'reps', sets: 3, min: 1,  max: 5,  rest: 180, program: true, fits: ['weight'] },
@@ -208,6 +236,14 @@ export const TUNING = {
     ['pike-push-up', 'feet-elevated-pike-push-up', 'wall-handstand-push-up', 'handstand-push-up'],
     ['bench-dip', 'assisted-dip', 'dip', 'weighted-dip'],
   ],
+  // The ready-made programs (programs.js): parts of a set, warm-ups and rounding.
+  rx: {
+    round: { kg: 2.5, lb: 5 },          // weights from a share of a one-rep max, rounded like the sheet (MROUND)
+    amrapUp: 5,                         // AMRAP with a weight: this many reps over the minimum, and the weight goes up
+    drop: [0.25, 0.35],                 // "DS" without a number: the drop takes this share off (the middle is suggested)
+    warmup: { from: 0.4, to: 0.85, one: 0.6, reps: [8, 5, 3, 2, 1] }, // warm-up sets: share of the work weight, from light to heavy
+    maxes: { squat: 'squat', bench: 'bench-press', deadlift: 'deadlift', ohp: 'overhead-press' }, // the lifts of the one-rep maxes
+  },
   progression: {
     missesBeforeDrop: 2,   // sessions in a row below the minimum before going lighter
     dropTo: 0.9,           // ...to 90% of the weight
