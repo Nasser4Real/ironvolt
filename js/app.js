@@ -5,6 +5,7 @@ import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from
 import { freshData, load, save, accountStore, safeStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION, PROGRAMS, addProgram } from './store.js';
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from './week.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
+import { VERSIONS } from './families.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
 import { playScenes, unlockAudio, beep } from './cutscene.js';
@@ -713,7 +714,9 @@ V.exercise = ({ id }) => {
   const L = E.level(x?.xp || 0, e.curve), hist = x?.history || [], g = suggestion({ ex: id, scheme: hist.at(-1)?.scheme || e.scheme });
   const label = { weight: 'Estimated one-rep max', body: 'Best set (reps)', hold: 'Longest hold', cardio: 'Longest session', assist: 'Progress score', carry: 'Progress score' }[e.type];
   const val = (v) => (e.type === 'weight' ? fmtW(v) : e.type === 'hold' ? fmtSec(v) : e.type === 'cardio' ? num(v / 60, 0) + ' min' : num(v, 1));
+  const versions = VERSIONS.find((v) => v.some(([x]) => x === id)) || [];
   return `${head(esc(e.name))}<main>
+    ${versions.length ? `<div class="seg" style="--n:${versions.length}">${versions.map(([x, t]) => btn('exVersion', t, x === id ? 'on' : '', `data-id="${esc(x)}" aria-pressed="${x === id}"`)).join('')}</div>` : ''}
     <div class="bigimg" data-frames="${e.art ? esc(e.id) : ''}">${img(e, 1, 'photo')}</div>
     <section class="card"><div class="between"><h3>Level ${L.level}</h3><span class="dim small">${L.left} XP to next</span></div>${bar(L.progress, THEME.accent)}
       <div class="chips"><span class="chip">${esc(e.equipment)}</span>${e.muscles.cardio ? `<span class="chip on">Cardio</span>` : ''}</div></section>
@@ -1037,6 +1040,7 @@ const toggle = (l, x) => { const i = l.indexOf(x); if (i < 0) l.push(x); else l.
 const A = {
   back,
   tab: (d) => { stack = [{ name: d.to }]; render(); },
+  exVersion: (d) => { route().id = d.id; render(true); }, // the other versions of an exercise, on its page
   go: (d) => { const { a, to, ...p } = d; if (to === 'picker') { filter.q = ''; filter.m = ''; if (['add', 'liveAdd'].includes(p.mode)) p.sel = []; } go(to, p); },
   edit: (d) => { route().edit = !!d.on; render(); scrollTo(0, 0); },
   // welcome

@@ -114,7 +114,7 @@ export const TUNING = {
     // The four life skills have the same weekly slowdown. dose: raw XP of a normal week, which gives `gives` XP (level 15 after 1 year).
     skills: { gives: 80, dose: { strength: 140, endurance: 375, mobility: 100, balance: 50 } },
     // Minutes of these count double for the cardio level. The Easy / Hard button of a workout decides for one day.
-    hardCardio: { mult: 2, list: ['running', 'jump-rope', 'rowing', 'skierg', 'stair-climber', 'assault-bike', 'battle-ropes'] },
+    hardCardio: { mult: 2, list: ['running', 'jogging', 'treadmill-jog', 'treadmill-run', 'jump-rope', 'rowing', 'skierg', 'stair-climber', 'stair-climber-skip-step', 'stair-climber-side-step', 'stair-climber-kickback', 'assault-bike', 'battle-ropes'] },
   },
   // ---- STRENGTH (life skill and exercise levels) ----
   strength: {
@@ -354,8 +354,8 @@ export const TUNING = {
       { id: 'abs',    name: 'Hanging Leg Raise', any: ['hanging-leg-raise'], reps: [5, 10, 15, 20], more: { name: 'Dragon flag', any: ['dragon-flag'], reps: [1, 5], names: { reps5: 'Dragon Flag' } } },
     ],
     endurance: [
-      { id: 'run',    name: 'Running',        any: ['running'], km: [1, 3, 5, 10, 15, 21.1, 42.2], names: { km5: 'Five Alive', km10: 'Night Runner' } },
-      { id: 'cardio', name: 'Cardio without stopping', any: ['running', 'cycling', 'rowing', 'swimming', 'elliptical', 'stair-climber', 'assault-bike', 'skierg', 'jump-rope'], min: [10, 20, 30, 45, 60, 90], names: { min30: 'Second Wind' } },
+      { id: 'run',    name: 'Running',        any: ['running', 'jogging', 'treadmill-jog', 'treadmill-run'], km: [1, 3, 5, 10, 15, 21.1, 42.2], names: { km5: 'Five Alive', km10: 'Night Runner' } },
+      { id: 'cardio', name: 'Cardio without stopping', any: ['running', 'jogging', 'treadmill-jog', 'treadmill-run', 'cycling', 'rowing', 'swimming', 'elliptical', 'stair-climber', 'stair-climber-skip-step', 'stair-climber-side-step', 'stair-climber-kickback', 'assault-bike', 'skierg', 'jump-rope'], min: [10, 20, 30, 45, 60, 90], names: { min30: 'Second Wind' } },
       { id: 'plank',  name: 'Plank',          any: ['plank'], sec: [30, 60, 90, 120, 180, 300], names: { sec60: 'Still as Steel', sec180: 'Monument' } },
       { id: 'engine', name: 'Endurance level', trait: 'endurance', level: [3, 6, 10, 15], names: { level6: 'Big Engine' } },
     ],
@@ -445,7 +445,7 @@ export const GEAR = {
   bars:      { name: 'Calisthenics park',  text: 'Pull-up and dip bars',       icon: 'bars' },
 };
 // Exercises that need a pull-up or dip bar. The rest follows the equipment column of the exercise table.
-export const NEEDS_BARS = ['pull-up', 'weighted-pull-up', 'chin-up', 'weighted-chin-up', 'neutral-grip-pull-up', 'dip', 'chest-dip', 'weighted-dip', 'hanging-leg-raise', 'inverted-row', 'towel-pull-up'];
+export const NEEDS_BARS = ['pull-up', 'weighted-pull-up', 'chin-up', 'weighted-chin-up', 'neutral-grip-pull-up', 'dip', 'chest-dip', 'weighted-dip', 'hanging-leg-raise', 'inverted-row', 'towel-pull-up', 'ring-dip'];
 // Without the right equipment, an exercise becomes the first one of its list that is possible and not in the workout yet.
 export const INSTEAD = {
   'bench-press': ['dumbbell-bench-press', 'push-up', 'wide-push-up'], 'close-grip-bench-press': ['dumbbell-skull-crusher', 'dip', 'diamond-push-up'], 'incline-dumbbell-press': ['decline-push-up', 'push-up'],

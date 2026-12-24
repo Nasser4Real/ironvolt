@@ -381,7 +381,7 @@ ok(TIERS.every(([n], i) => tierOf(n) === TIERS[i] && (!i || tierOf(n - 1) === TI
   ok(!day('barbell-row', 'bars').rotatorcuff && day('cable-external-rotation', 'bars').rotatorcuff.planned === 4, 'bars: the rotator cuff only when it is the target');
   const l = day('squat', 'bars'); ok(!l.legs && l.quads.planned === 4 && l.glutes.planned === 4 && l.adductors.planned === 2 && !l.hamstrings && !l.core && !l.calves, 'bars: legs in their own muscles', l);
   const pulls_ = all.filter((e) => !/cardio|mobility/.test(e.category) && /(^|-)(row|pulldown|pull-up|chin-up)$/.test(e.id)), flex = pulls_.filter((e) => e.parts.biceps);
-  ok(flex.length === 33 || flex.length === 34, 'pulling exercises', flex.length); ok(flex.every((e) => e.parts.brachioradialis >= 0.5), 'every pull bends the elbow with the brachioradialis too', flex.filter((e) => !(e.parts.brachioradialis >= 0.5)).map((e) => e.id));
+  ok(flex.length === 37, 'pulling exercises', flex.length); ok(flex.every((e) => e.parts.brachioradialis >= 0.5), 'every pull bends the elbow with the brachioradialis too', flex.filter((e) => !(e.parts.brachioradialis >= 0.5)).map((e) => e.id));
   ok(pulls_.every((e) => !e.parts.rotatorcuff || e.parts.rotatorcuff === 0.25) && E.getEx('face-pull').parts.rotatorcuff === 0.5, 'the rotator cuff only steadies a row');
   const old = createEngine({}, [{ id: 'mine', name: 'Mine', type: 'weight', equipment: 'Other', main: ['chest'], helps: [], category: 'accessory', custom: true }]); ok(old.getEx('mine').parts.chest === 1 && old.getEx('mine').minor.length === 0, 'own exercises from before');
 }

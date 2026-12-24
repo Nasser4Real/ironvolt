@@ -62,7 +62,7 @@ export function canDo(e, gear) {
   if (gear.includes('gym')) return true;
   if (NEEDS_BARS.includes(e.id) || e.equipment === 'Pull-up Bar') return gear.includes('bars');
   if (e.equipment === 'Dumbbell') return gear.includes('dumbbells');
-  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball'].includes(e.equipment);
+  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball', 'Sled'].includes(e.equipment);
 }
 const gearOf = (data) => data.profile?.gear || ['gym']; // no answer: everything is possible
 
