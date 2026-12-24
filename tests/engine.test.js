@@ -8,6 +8,7 @@ import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENC
 import { EXERCISES } from '../js/exercises.js';
 import { FAMILIES, LINKS } from '../js/families.js';
 import { BODY } from '../js/body.js';
+import { TAGS, CATEGORIES, AREA_CATS, POPULAR, under, tagsOf, fit as tagFit, match, popularity, mainCategory } from '../js/tags.js';
 
 const out = globalThis.print || console.log;
 let pass = 0, fail = 0;
@@ -613,6 +614,32 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   ok(s1.parts.quads.level > s0.parts.quads.level && s1.parts.quads.peak >= s1.parts.quads.level && s1.player.level > 1 && s1.traits.strength.level > 1, 'past: levels come back', s1.parts.quads);
   ok(s1.ex.squat.best === 140 && E.suggest('squat', { ex: 'squat', scheme: 'heavy' }, s1, KG).weight >= 100, 'past: the weights start from the max');
   ok(!!s1.unlocked['squat-kg140'] || Object.keys(s1.unlocked).some((k) => k.startsWith('squat')), 'past: strength skills unlocked');
+}
+// tags of the exercise list
+{
+  const list = (cats, tags = [], words = []) => EXERCISES.map((e) => { const a = tagFit(e, cats, tags), b = a && match(e, words); return [e, b && a + b]; }).filter(([, n]) => n).sort((a, b) => b[1] - a[1] || popularity(b[0]) - popularity(a[0])).map(([e]) => e.id);
+  const w = (id) => tagsOf(E.getEx(id)), before = (l, a, b) => l.includes(a) && (!l.includes(b) || l.indexOf(a) < l.indexOf(b));
+  for (const e of EXERCISES) {
+    const tags = tagsOf(e);
+    ok(CATEGORIES.some((c) => tags[c] === 2), 'tags: a main category for ' + e.id, tags);
+    ok(Object.entries(tags).every(([t, n]) => TAGS[t] && (n === 1 || n === 2)), 'tags: known, weight 1 or 2: ' + e.id, tags);
+    ok(POPULAR[e.id] > 0 && POPULAR[e.id] <= 100, 'tags: popularity of ' + e.id);
+    ok(mainCategory(e), 'tags: swap category of ' + e.id);
+    ok(list([], [], e.name.toLowerCase().split(' '))[0] === e.id || list([], [], e.name.toLowerCase().split(' ')).slice(0, 12).includes(e.id), 'tags: found by its name: ' + e.id);
+  }
+  for (const id of Object.keys(POPULAR)) ok(E.getEx(id), 'tags: popularity of an unknown exercise ' + id);
+  for (const c of ['', ...CATEGORIES]) for (const t of under(c).flat()) { ok(TAGS[t], `tags: ${t} under ${c}`); ok(list(c ? [c] : [], [t]).length, `tags: ${c} + ${t} is not empty`); }
+  for (const m of [...Object.keys(MUSCLES), 'mobility']) ok(AREA_CATS[m]?.every((c) => CATEGORIES.includes(c)), 'tags: categories of ' + m);
+  ok(['powerlifting', 'bench', 'barbell', 'chest'].every((t) => w('bench-press')[t] === 2) && w('bench-press').triceps === 1 && w('bench-press').delts === 1, 'tags: bench press', w('bench-press'));
+  ok(before(list(['chest']), 'bench-press', 'hindu-push-up') && list(['chest'])[0] === 'bench-press', 'tags: bench press before hindu push-up');
+  ok(before(list(['triceps']), 'tricep-pushdown', 'bench-press'), 'tags: relevance before popularity');
+  ok(list(['chest'], ['upperchest', 'barbell'])[0] === 'incline-bench-press', 'tags: upper chest + barbell');
+  ok(['barbell', 'dumbbell'].every((g) => list(['chest'], ['barbell', 'dumbbell']).some((id) => w(id)[g])), 'tags: barbell + dumbbell means one or the other');
+  ok(list(['quads'])[0] === 'squat' && list(['glutes'])[0] === 'hip-thrust' && !list(['back']).includes('squat'), 'tags: first of quads and glutes');
+  for (const id of ['rowing', 'skierg']) ok(w(id).cardio === 2 && w(id).conditioning === 2 && w(id).back === 1, 'tags: also cardio and conditioning ' + id, w(id));
+  ok(list([], [], ['legs'])[0] === 'squat' && list([], [], ['pullup'])[0] === 'pull-up' && list([], [], ['situp'])[0] === 'decline-sit-up', 'tags: words typed', [list([], [], ['legs'])[0], list([], [], ['pullup'])[0], list([], [], ['situp'])[0]]);
+  const own = { id: 'my-1', name: 'Incline cable press', type: 'weight', equipment: 'Cable', main: ['chest'], helps: ['triceps'], minor: [], category: 'accessory', custom: true };
+  ok(tagsOf(own).upperchest === 2 && tagsOf(own).cable === 2 && tagsOf(own).triceps === 1, 'tags: an exercise of the user', tagsOf(own));
 }
 const t = Date.now(); const at = (w) => E.derive(D(sim.slice(0, w * 4)), T0 + w * 7 * DAY);
 for (const w of [1, 2, 4, 12, 26, 52]) { const x = at(w); out(`week ${w}: player ${x.player.level} ${x.player.rank} |`, Object.entries(x.parts).map(([k, m]) => k + ' ' + m.level).join(', '), '|', Object.entries(x.traits).map(([k, m]) => k + ' ' + m.level).join(', '), '| bench', x.ex['bench-press'] && E.level(x.ex['bench-press'].xp, E.getEx('bench-press').curve).level); }

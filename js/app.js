@@ -6,6 +6,7 @@ import { freshData, load, save, accountStore, safeStore, protectStorage, readBac
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from './week.js';
 import { icon, bodyMap, levelMap, exerciseMap, figure, setFigure, setTheme } from './art.js';
 import { VERSIONS } from './families.js';
+import { TAGS, CATEGORIES, AREA_CATS, under, fit as fitTags, match, popularity, mainCategory } from './tags.js';
 import { SCENES, SECTIONS, NOT_BUILT, simulate } from './dev.js';
 import { bossIntro, FIGHTERS } from './bossfight.js';
 import { playScenes, unlockAudio, beep } from './cutscene.js';
@@ -679,8 +680,11 @@ V.newWorkout = ({ title, m, split }) => `${head('New workout')}<main class="pad-
   </main><div class="cta">${btn('draftNext', `CHOOSE EXERCISES ${icon('next', 22)}`, 'big')}</div>`;
 
 // Choosing exercises. With `sel` in the route, several can be ticked before adding them.
-const filter = { q: '', m: '' };
-const inArea = (e, m) => (m === 'mobility' ? e.category === 'mobility' : e.muscles[m] >= 1);
+// cat: the big category ('mine': the ones of the new workout). tags: the ones ticked under it. The weights are in tags.js.
+const filter = { q: '', cat: '', tags: [], sort: 'fit' };
+const setFilter = (cat = '', q = '') => Object.assign(filter, { q, cat, tags: [] });
+const draftCats = (m) => m.flatMap((k) => AREA_CATS[k] || []);
+const filterCats = () => (filter.cat === 'mine' ? draftCats(route().draft?.m || []) : filter.cat ? [filter.cat] : []);
 const mainNames = (e) => e.main.map((p) => PARTS[p]?.name).filter(Boolean).join(' + ') || (e.muscles.cardio ? 'Cardio' : 'Stretching');
 // Swap during a workout: the exercises of the same family come first, with the weight to use.
 const swapFamily = () => { const { mode, n } = route(), it = mode === 'liveSwap' ? data.active?.items[n] : null; return it ? { it, fam: E.family(it.ex) } : null; };
@@ -691,21 +695,32 @@ const pickRow = (e, sw) => {
   return `<div class="prow ${on ? 'on' : ''}" data-row="${esc(e.id)}"><button class="ex" data-a="pick" data-ex="${esc(e.id)}" ${sel ? `aria-pressed="${on}"` : ''}>${img(e)}<span class="grow"><b>${esc(e.name)}</b><small class="dim">${mainNames(e)}, ${esc(e.equipment)}</small>${there?.some((i) => i.ex === e.id) ? '<small class="accent">Already in this workout</small>' : ''}${sameFamily(e, sw)}</span>${state.ex[e.id] ? lvl(exLevel(e.id)) : ''}${sel ? `<span class="mark">${icon(on ? 'check' : 'plus', 20)}</span>` : ''}</button>
     ${mode === 'browse' ? btn('addTo', icon('plus', 22), 'side', `data-ex="${esc(e.id)}" aria-label="Add ${esc(e.name)} to a workout"`) : btn('go', icon('info', 22), 'side dim', `data-to="exercise" data-id="${esc(e.id)}" aria-label="Details of ${esc(e.name)}"`)}</div>`;
 };
-const pickList = () => {
-  const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean), mine = route().draft?.m || [], sw = swapFamily(), fam = sw?.fam || [];
-  const all = [...E.exercises.values()].filter((e) => {
-    if (fam.includes(e.id) && !words.length) return true;
-    if (filter.m && !(filter.m === 'mine' ? mine : [filter.m]).some((m) => inArea(e, m))) return false;
-    const text = `${e.name} ${e.equipment} ${[...e.main, ...e.helps.filter((p) => PARTS[p]?.helper)].map((p) => (PARTS[p] ? `${PARTS[p].name} ${MUSCLES[PARTS[p].bar].name} ${PARTS[p].also || ''}` : p)).join(' ')} ${e.muscles.cardio ? 'cardio' : ''}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  }).sort((a, b) => (fam.includes(b.id) - fam.includes(a.id)) || (state.ex[b.id]?.sessions || 0) - (state.ex[a.id]?.sessions || 0) || !!b.custom - !!a.custom);
-  return all.map((e) => pickRow(e, sw)).join('') || `<div class="card empty"><h3>Nothing found</h3><p class="dim">Try another word${filter.m ? ', tap All,' : ''} or create it yourself.</p></div>`;
+// The exercises that fit the words, the category and these tags: [exercise, how well it fits].
+const found = (tags = filter.tags) => {
+  const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean), cats = filterCats();
+  return [...E.exercises.values()].map((e) => { const a = fitTags(e, cats, tags), b = a && match(e, words); return [e, a && b ? a + b : 0]; }).filter(([, n]) => n);
 };
+const pickList = () => {
+  const sw = swapFamily(), fam = !filter.q.trim() && !filter.tags.length && sw?.fam || [], fit_ = new Map(found());
+  for (const id of fam) if (!fit_.has(E.getEx(id))) fit_.set(E.getEx(id), 0);
+  const byName = (a, b) => a.name.localeCompare(b.name), near = (e) => (sw?.fam.includes(e.id) ? 1 : 0);
+  const all = [...fit_.keys()].sort(filter.sort === 'name' ? byName : (a, b) => near(b) - near(a) || fit_.get(b) - fit_.get(a) || popularity(b) - popularity(a) || byName(a, b));
+  return all.map((e) => pickRow(e, sw)).join('') || `<div class="card empty"><h3>Nothing found</h3><p class="dim">Try another word${filter.cat || filter.tags.length ? ', tap All' : ''} or create it yourself.</p></div>`;
+};
+// The tags under the category. The ones that would leave nothing are switched off.
+const tagChips = () => under(filter.cat).map((block) => block.map((t) => {
+  const on = filter.tags.includes(t);
+  return btn('tag', TAGS[t][0], 'chip ' + (on ? 'on' : ''), `data-t="${t}" aria-pressed="${on}" ${on || found([...filter.tags, t]).length ? '' : 'disabled'}`);
+}).join('')).join('<i></i>');
+const foundLine = () => `<span class="dim small" role="status">${plural(found().length, 'exercise')}</span>${filter.tags.length ? btn('clearTags', `Clear (${filter.tags.length})`, 'text small', `aria-label="Clear ${plural(filter.tags.length, 'tag')}"`) : ''}`;
+const refreshPicks = (top = true) => { const row = $('#tags'), x = row.scrollLeft; row.innerHTML = tagChips(); row.scrollLeft = x; $('#found').innerHTML = foundLine(); $('#results').innerHTML = pickList(); if (top) scrollTo(0, 0); };
 const pickCta = () => { const { sel, mode } = route(), n = sel?.length; return n ? btn('addPicked', `${mode === 'create' ? 'CREATE WITH' : 'ADD'} ${n} EXERCISE${n > 1 ? 'S' : ''}`, 'big') : ''; };
 V.picker = ({ mode, draft }) => `${head({ browse: 'Exercises', liveSwap: 'Swap for', goal: 'Goal for' }[mode] || 'Choose exercises')}<main class="pad-cta">
   <div class="finder"><label class="searchbox">${icon('search', 20)}<input type="search" data-i="search" value="${esc(filter.q)}" placeholder="Search by name or muscle" aria-label="Search exercises" autocomplete="off"></label>
-  <div class="chips scroll">${[...(draft?.m.length ? [['mine', areaNames(draft.m)]] : []), ['', 'All'], ...AREAS().filter(([k]) => draft?.m.length !== 1 || draft.m[0] !== k)].map(([k, t]) => btn('filter', t, 'chip ' + (filter.m === k ? 'on' : ''), `data-m="${k}" aria-pressed="${filter.m === k}"`)).join('')}</div></div>
+  <div class="chips scroll" id="cats">${[...(draftCats(draft?.m || []).length > 1 ? [['mine', areaNames(draft.m)]] : []), ['', 'All'], ...CATEGORIES.map((c) => [c, TAGS[c][0]])].map(([k, t]) => btn('filter', t, 'chip ' + (filter.cat === k ? 'on' : ''), `data-m="${k}" aria-pressed="${filter.cat === k}"`)).join('')}</div>
+  <div class="chips scroll sub" id="tags" aria-label="Refine">${tagChips()}</div></div>
   ${btn('newExercise', `${icon('plus', 18)} Create your own exercise`, 'line')}
+  <div class="between sortline"><span id="found">${foundLine()}</span><div class="seg" role="group" aria-label="Order">${[['fit', 'Relevance'], ['name', 'A–Z']].map(([k, t]) => btn('sortBy', t, filter.sort === k ? 'on' : '', `data-k="${k}" aria-pressed="${filter.sort === k}"`)).join('')}</div></div>
   <section class="list" id="results">${pickList()}</section></main><div class="cta" id="pickcta">${pickCta()}</div>`;
 
 V.exercise = ({ id }) => {
@@ -923,6 +938,7 @@ function render(keep = false) {
   }
   if ($('#board')) loadBoard();
   if ($('.poster canvas')) poster($('.poster canvas'));
+  const cat = $('#cats .on'); if (cat) cat.parentElement.scrollLeft = cat.offsetLeft - 60; // the chosen category in view
   drawRest();
 }
 function go(name, params = {}) { route().y = scrollY; stack.push({ name, ...params }); render(); }
@@ -1041,7 +1057,7 @@ const A = {
   back,
   tab: (d) => { stack = [{ name: d.to }]; render(); },
   exVersion: (d) => { route().id = d.id; render(true); }, // the other versions of an exercise, on its page
-  go: (d) => { const { a, to, ...p } = d; if (to === 'picker') { filter.q = ''; filter.m = ''; if (['add', 'liveAdd'].includes(p.mode)) p.sel = []; } go(to, p); },
+  go: (d) => { const { a, to, ...p } = d; if (to === 'picker') { setFilter(); if (['add', 'liveAdd'].includes(p.mode)) p.sel = []; } go(to, p); },
   edit: (d) => { route().edit = !!d.on; render(); scrollTo(0, 0); },
   // welcome
   introTo: (d) => introGo(d.to),
@@ -1217,7 +1233,7 @@ const A = {
   itemMenu: async (d) => {
     const it = data.active.items[d.n], c = await sheet(E.getEx(it.ex).name, '', [['info', 'Details and history'], ['swap', 'Swap exercise'], ['remove', 'Remove from today', 'line danger']]);
     if (c === 'info') go('exercise', { id: it.ex });
-    if (c === 'swap') { filter.q = ''; filter.m = Object.entries(E.getEx(it.ex).muscles).sort((a, b) => b[1] - a[1])[0]?.[0] || ''; go('picker', { mode: 'liveSwap', n: d.n }); }
+    if (c === 'swap') { setFilter(mainCategory(E.getEx(it.ex))); go('picker', { mode: 'liveSwap', n: d.n }); }
     if (c === 'remove') { data.active.items.splice(d.n, 1); persist(); render(true); }
   },
   finish: async () => {
@@ -1247,7 +1263,7 @@ const A = {
   // workouts and splits
   newWorkout: () => go('newWorkout', { title: '', m: [], split: '', sel: [] }),
   area: (d) => { const r = route(); r.m = r.m.includes(d.k) ? r.m.filter((x) => x !== d.k) : [...r.m, d.k]; render(true); },
-  draftNext: () => { const draft = route(); filter.q = ''; filter.m = draft.m.length ? 'mine' : ''; go('picker', { mode: 'create', draft, sel: [...draft.sel] }); },
+  draftNext: () => { const draft = route(), cats = draftCats(draft.m); setFilter(cats.length > 1 ? 'mine' : cats[0]); go('picker', { mode: 'create', draft, sel: [...draft.sel] }); },
   deleteWorkout: async (d) => { if (await sheet('Delete this workout?', '<p class="dim">It also leaves your splits. Your history stays.</p>', [['', 'Keep it', 'big'], ['yes', 'Delete', 'line danger']])) {
     data.routines.forEach((s) => leave(s, d.id)); data.workouts = data.workouts.filter((w) => w.id !== d.id); changed(); reset('workouts'); } },
   sets: (d) => { const i = getWorkout(d.id).items[d.n]; i.sets = Math.min(12, Math.max(1, suggestion(i).sets + +d.d)); changed(); render(true); },
@@ -1328,10 +1344,17 @@ const A = {
     if (c === 'all') data.workouts = data.workouts.filter((w) => !own.includes(w.id));
     if (c) { data.routines = data.routines.filter((s) => s.id !== d.id); data.plan = data.plan.filter((id) => id !== d.id); arrange(data, E); changed(); reset('workouts'); } },
   // picker
-  filter: (d) => {
-    filter.m = d.m;
-    document.querySelectorAll('[data-a=filter]').forEach((b) => { const on = b.dataset.m === d.m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
-    $('#results').innerHTML = pickList(); scrollTo(0, 0);
+  filter: (d) => { // tapping the open category closes it
+    setFilter(filter.cat === d.m ? '' : d.m, filter.q);
+    document.querySelectorAll('[data-a=filter]').forEach((b) => { const on = b.dataset.m === filter.cat; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('#tags').scrollLeft = 0; refreshPicks();
+  },
+  tag: (d) => { toggle(filter.tags, d.t); refreshPicks(); $(`[data-t="${d.t}"]`)?.focus({ preventScroll: true }); },
+  clearTags: () => { filter.tags = []; refreshPicks(); },
+  sortBy: (d) => {
+    filter.sort = d.k;
+    document.querySelectorAll('[data-a=sortBy]').forEach((b) => { const on = b.dataset.k === d.k; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    refreshPicks();
   },
   pick: (d) => {
     const { mode, n, sel } = route();
@@ -1384,7 +1407,7 @@ const A = {
     const e = { id: 'my-' + uid(), name, type, equipment: type === 'cardio' ? 'Cardio' : $('#nx-e').value, main, helps, minor, category, custom: true };
     data.custom.push(e); rebuild(); changed();
     if (!route().sel) return A.pick({ ex: e.id });
-    route().sel.push(e.id); filter.q = name; filter.m = ''; render(); toast(`${name} created and selected.`);
+    route().sel.push(e.id); setFilter('', name); render(); toast(`${name} created and selected.`);
   },
   // goals
   newGoal: async (d) => {
@@ -1549,7 +1572,7 @@ const I = {
   pastR: (el) => { const v = parse(el.value), x = (pastDraft[el.dataset.id] ||= {}); x.r = v ? Math.round(v) : undefined; refreshPast(); },
   max: (el) => { const v = parse(el.value); (data.settings.maxes ||= {})[el.dataset.k] = v ? v * E.unitKg(U()) : undefined; persist(); },
   splitName: (el) => { getSplit(el.dataset.id).name = el.value.trim() || 'My split'; persist(); },
-  search: (el) => { filter.q = el.value; $('#results').innerHTML = pickList(); },
+  search: (el) => { filter.q = el.value; refreshPicks(false); },
   dayScale: (el) => { // drawn around the scale, so it can keep moving
     const d = el.dataset, box = el.closest('.daypick'), n = +el.value; setDays(d, scaleDays(daysOf(d), n));
     el.style.setProperty('--p', (n - 1) / 6); box.querySelector('.count').innerHTML = dayCount(n); box.querySelector('.picked').innerHTML = pickedDays(daysOf(d), attrsOf(d));
