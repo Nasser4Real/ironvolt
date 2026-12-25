@@ -6,7 +6,7 @@ export { canDo };
 
 // 'ironvolt' is the first name of the app. It stays here and in the backup files: another name would lose the data already on the phones.
 const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
-export const DATA_VERSION = 5;
+export const DATA_VERSION = 6;
 
 const starterSplit = ({ id, name, workouts, days, fixed }) => ({ id, name, workouts: [...workouts], days: days.map((n) => workouts[n - 1] || null), fixed: !!fixed });
 // The training days of a flexible split get its workouts in order, from Monday. Used as its normal week, and as the starting point when its days get locked.
@@ -160,7 +160,13 @@ export function migrate(d, engine) {
   if (d.v < 2) d = toVersion2(d, engine);
   if (d.v < 3) d = toVersion3(d, engine);
   if (d.v < 4) d = toVersion4(d, engine);
-  return d.v < 5 ? toVersion5(d) : d;
+  if (d.v < 5) d = toVersion5(d);
+  return d.v < 6 ? toVersion6(d) : d;
+}
+// Version 6: the cable triceps kickback has its own exercise. Programs already started pointed to the dumbbell one. Logged workouts stay as they are.
+function toVersion6(d) {
+  const old = (i) => i.ex === 'tricep-kickback' && /cable triceps kickback/i.test(i.rx?.name || '');
+  return { ...d, v: 6, workouts: d.workouts.map((w) => (w.items?.some(old) ? { ...w, items: w.items.map((i) => (old(i) ? { ...i, ex: 'cable-triceps-kickback' } : i)) } : w)) };
 }
 function toVersion3(d, engine) {
   const base = freshData(engine), missing = (ids, list, have) => list.filter((x) => ids.includes(x.id) && !have.some((y) => y.id === x.id));

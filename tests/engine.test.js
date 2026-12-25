@@ -594,6 +594,14 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   ok(ds.parts.length === 3 && !ds.parts[0].length && ds.parts[2][0].kind === 'drop', 'DS: a drop after the last set only');
   const d = freshData(E), s = addProgram(d, P, E, T0);
   ok(s.weeks.length === 12 && s.fixed && s.start === dayKey(T0) && d.workouts.filter((w) => s.workouts.includes(w.id)).length === 66, 'pw2 split: 12 weeks, 66 workouts');
+  { // version 5 to 6: a started program gets the cable kickback, the user's own dumbbell kickbacks and the logged workouts stay
+    const kick = (x) => x.workouts.flatMap((w) => w.items).filter((i) => /cable triceps kickback/i.test(i.rx?.name || '')), was = JSON.parse(JSON.stringify(d));
+    was.v = 5; kick(was).forEach((i) => { i.ex = 'tricep-kickback'; }); was.workouts.push({ id: 'own', name: 'Own', items: [{ ex: 'tricep-kickback', scheme: 'mid', sets: 3 }] }); was.sessions.push({ id: 'k', start: T0, end: T0, items: [{ ex: 'tricep-kickback', sets: [{ w: 5, r: 20 }] }] });
+    const up = migrate(was, E);
+    ok(kick(d).length === 6 && kick(up).length === 6 && kick(up).every((i) => i.ex === 'cable-triceps-kickback' && i.rx.min === 20), 'pw2: the cable kickback is the cable exercise', kick(up).map((i) => i.ex));
+    ok(up.v === DATA_VERSION && up.workouts.at(-1).items[0].ex === 'tricep-kickback' && up.sessions[0].items[0].ex === 'tricep-kickback', 'version 5 to 6: the rest is kept');
+    const s6 = E.suggest('cable-triceps-kickback', kick(up)[0], E.derive({ ...freshData(E), sessions: was.sessions }, T0), { unit: 'kg' }); out('first cable kickback after dumbbell 5 kg x 20:', s6.weight, s6.why);
+  }
   d.plan = [s.id];
   const names = (t) => E.planned(d, t).map((p) => p.workout.name);
   ok(names(T0)[0] === 'W1 Full Body 1' && names(T0 + 7 * DAY)[0] === 'W2 Legs 1' && names(T0 + 12 * 7 * DAY)[0] === 'W1 Full Body 1', 'pw2: week 2 after week 1, week 1 again after week 12');

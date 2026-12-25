@@ -78,7 +78,7 @@ export const PW2 = {
         'dip|Dip|1|3|12-15||8|2-3 min',
         'skull-crusher|Eccentric-accentuated barbell skull crusher|1|3|8-10||9|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|0|3|8-10(+4+4)||10|1-2 min',
-        'tricep-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
+        'cable-triceps-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
       ] },
       { name: 'Pull 1', items: [
         'weighted-pull-up|Weighted pull-up|2|3|4-6||9|2-3 min',
@@ -182,7 +182,7 @@ export const PW2 = {
         'dip|Dip|1|3|12-15||8|2-3 min',
         'skull-crusher|Eccentric-accentuated barbell skull crusher|1|3|8-10||9|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|0|3|8-10(+4+4)||10|1-2 min',
-        'tricep-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
+        'cable-triceps-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
       ] },
       { name: 'Pull 1', items: [
         'weighted-pull-up|Weighted pull-up|2|3|4-6||9|2-3 min',
@@ -286,7 +286,7 @@ export const PW2 = {
         'dip|Dip|1|3|12-15||8|2-3 min',
         'skull-crusher|Eccentric-accentuated barbell skull crusher|1|3|8-10||9|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|0|3|8-10(+4+4)||10|1-2 min',
-        'tricep-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
+        'cable-triceps-kickback|Constant-tension cable triceps kickback|0|2|20-30||10|1-2min',
       ] },
       { name: 'Pull 1', items: [
         'weighted-pull-up|Weighted pull-up|2|3|4-6||9|2-3 min',
@@ -408,7 +408,7 @@ export const PW2 = {
         'push-up|Deficit push-up|2|1|AMRAP||8|2-3min',
         'cable-fly|Multi-height cable crossover|1|3|12-15||8|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|1|3|12-15||8|1-2 min',
-        'tricep-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
+        'cable-triceps-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
         'lateral-raise-hold|Dumbbell lateral raise iso-hold|0|2|45sec||8|1-2 min',
       ] },
       { name: 'Pull 2', items: [
@@ -506,7 +506,7 @@ export const PW2 = {
         'push-up|Deficit push-up|2|2|AMRAP||9|2-3min',
         'cable-fly|Multi-height cable crossover|1|3|12-15||9|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|1|3|12-15||9|1-2 min',
-        'tricep-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
+        'cable-triceps-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
         'lateral-raise-hold|Dumbbell lateral raise iso-hold|0|2|45sec||8|1-2 min',
       ] },
       { name: 'Pull 2', items: [
@@ -605,7 +605,7 @@ export const PW2 = {
         'push-up|Deficit push-up|2|2|AMRAP||9|2-3min',
         'cable-fly|Multi-height cable crossover|1|3|12-15||9|1-2 min',
         'cable-lateral-raise|Egyptian lateral raise|1|3|12-15||9|1-2 min',
-        'tricep-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
+        'cable-triceps-kickback|Cable triceps kickback|0|3|20-25||8|1-2 min',
         'lateral-raise-hold|Dumbbell lateral raise iso-hold|0|2|45sec||8|1-2 min',
       ] },
       { name: 'Pull 2', items: [
