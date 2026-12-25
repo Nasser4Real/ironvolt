@@ -6,7 +6,7 @@ import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, 
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from '../js/week.js';
 import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
-import { FAMILIES, LINKS } from '../js/families.js';
+import { FAMILIES, LINKS, VERSIONS } from '../js/families.js';
 import { BODY } from '../js/body.js';
 import { TAGS, CATEGORIES, AREA_CATS, POPULAR, under, tagsOf, fit as tagFit, match, popularity, mainCategory } from '../js/tags.js';
 
@@ -354,7 +354,9 @@ const steady = (id, ...l) => l.every((p) => E.getEx(id).parts[p] === 0.25);
 ok(steady('squat', 'abs', 'calves') && steady('deadlift', 'abs', 'calves') && steady('leg-curl', 'calves') && helps('jump-squat', 'calves') && helps('glute-bridge-march', 'abs') && helps('pull-up', 'biceps'), 'abs and calves only steady squats, deadlifts and leg curls');
 ok(['squat', 'front-squat', 'goblet-squat', 'smith-machine-squat', 'belt-squat', 'landmine-squat', 'bodyweight-squat', 'banded-squat'].every((id) => E.getEx(id).parts.glutes === 1 && E.getEx(id).parts.quads === 1), 'glutes are a main muscle of the squats');
 ok([...E.exercises.values()].filter((e) => /deadlift|good-morning|pull-through/.test(e.id)).every((e) => e.parts.adductors === 0.5), 'adductors help every hip hinge');
-ok(['cable', 'side-lying', 'banded'].every((k) => { const e = E.getEx(k + '-external-rotation'); return e.main.join() === 'rotatorcuff' && !e.art; }) && E.getEx('squat').art, 'external rotations');
+ok(['cable', 'side-lying', 'banded'].every((k) => { const e = E.getEx(k + '-external-rotation'); return e.main.join() === 'rotatorcuff' && e.art; }), 'external rotations');
+ok(EXERCISES.every((e) => e.own?.size.length === 2 && e.own.seconds > 0), 'every exercise has its own animation', EXERCISES.filter((e) => !e.own).map((e) => e.id));
+ok(VERSIONS.every((v) => v.length > 1 && v.every(([id]) => E.getEx(id))) && new Set(VERSIONS.flat().map(([id]) => id)).size === VERSIONS.flat().length, 'versions exist, each in one group');
 // the 21 muscles: own levels, next to the groups
 const parted = (ex, sets = 4, more = {}) => ({ ...freshData(E), sessions: [{ id: 'p', start: T0 - 36e5, end: T0, items: [{ ex, scheme: E.getEx(ex).scheme, planned: sets, sets: Array.from({ length: sets }, () => ({ w: 20, r: 12 })) }], ...more }] });
 const curl = E.derive(parted('bicep-curl'), T0);

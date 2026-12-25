@@ -10,7 +10,7 @@ export const TAGS = {
   chest: ['Chest', 'c1', 'pecs'], back: ['Back', 'c2'], delts: ['Deltoids', 'c3', 'shoulders delts'], traps: ['Traps & neck', 'c4', 'trapezius'],
   biceps: ['Biceps', 'c5', 'arms'], triceps: ['Triceps', 'c6', 'arms'], forearms: ['Forearms', 'c7', 'arms grip'], abs: ['Abs', 'c8', 'core'],
   quads: ['Quads', 'c9', 'legs thighs'], hamstrings: ['Hamstrings', 'c10', 'legs'], glutes: ['Glutes', 'c11', 'legs'], adductors: ['Adductors', 'c12', 'legs inner thighs groin'], calves: ['Calves & shins', 'c13', 'legs'],
-  powerlifting: ['Powerlifting', 'c14', 'strength'], cardio: ['Cardio', 'c15', 'endurance'], conditioning: ['Conditioning', 'c16', 'hiit'], stretching: ['Stretching', 'c17', 'mobility stretch flexibility'],
+  powerlifting: ['Powerlifting', 'c14', 'strength'], cardio: ['Cardio', 'kind', 'endurance'], conditioning: ['Conditioning & cardio', 'c16', 'hiit endurance'], stretching: ['Stretching', 'c17', 'mobility stretch flexibility'],
   // parts of a muscle
   upperchest: ['Upper chest', 'area'], midchest: ['Middle/lower chest', 'area'],
   lats: ['Lats', 'area', 'latissimus dorsi'], midback: ['Middle back', 'area', 'rhomboids trapezius middle traps'], lowerback: ['Lower back', 'area', 'erector spinae'],
@@ -54,8 +54,7 @@ const CATS = {
   traps: 'uppertraps neck | shrugs uprightrow | barbell dumbbell cable plate',
   adductors: 'squats lunge | machine cable bodyweight | isolation compound | oneside',
   powerlifting: 'bench squats deadlifts',
-  cardio: 'run walk cycle stairs rowerg jumps | treadmill cardiomachine bodyweight | lowimpact | explosive | fullbody',
-  conditioning: 'jumps footwork sleds rowerg stairs carry | cardiomachine bodyweight kettlebell | lowimpact | explosive | fullbody',
+  conditioning: 'run walk cycle stairs rowerg jumps footwork sleds carry | treadmill cardiomachine bodyweight dumbbell kettlebell | lowimpact | explosive | fullbody',
   stretching: 'stretchup stretchback stretchhips stretchlegs | hold moving',
 };
 export const CATEGORIES = Object.keys(CATS);
@@ -63,7 +62,7 @@ export const CATEGORIES = Object.keys(CATS);
 export const under = (cat) => (CATS[cat] || GENERAL).split('|').map((b) => b.trim().split(' '));
 
 // Choosing what to train in a new workout uses the broad groups of the app: what they are here.
-export const AREA_CATS = { chest: ['chest'], back: ['back', 'traps'], shoulders: ['delts'], arms: ['biceps', 'triceps', 'forearms'], legs: ['quads', 'hamstrings', 'glutes', 'adductors', 'calves'], core: ['abs'], cardio: ['cardio', 'conditioning'], mobility: ['stretching'] };
+export const AREA_CATS = { chest: ['chest'], back: ['back', 'traps'], shoulders: ['delts'], arms: ['biceps', 'triceps', 'forearms'], legs: ['quads', 'hamstrings', 'glutes', 'adductors', 'calves'], core: ['abs'], cardio: ['conditioning'], mobility: ['stretching'] };
 
 // ---- RULES ---- [tag, weight, exercises (a pattern on their id)]. A later rule replaces an earlier one. 0 takes the tag off.
 const PART_TAGS = { chest: 'chest', frontdelt: 'delts frontdelt', sidedelt: 'delts sidedelt', reardelt: 'delts reardelt', rotatorcuff: 'delts rotatorcuff', uppertraps: 'traps uppertraps', lowertraps: 'back midback', lats: 'back lats', teresmajor: 'back lats', lowerback: 'back lowerback',
@@ -76,8 +75,8 @@ const RULES = [
   ['cardiomachine', 0, /^(running|jogging|walking|hiking|swimming|jump-rope|battle-ropes)$/], ['bodyweight', 2, /^(running|jogging|walking|hiking|swimming)$/], ['treadmill', 2, /treadmill/],
   ['machine', 2, /^sled-(push|pull)/], ['machine', 0, /^sled-/],
   // chest
-  ['upperchest', 2, /^incline-(?!dumbbell-(curl|shrug)|push)|low-to-high|^decline-push-up/], ['upperchest', 1, /^(bench-press|dumbbell-bench-press|push-up|landmine-press|pseudo-planche-push-up|close-grip-bench-press|low-to-high-cable-crossover|smith-machine-bench-press)$/],
-  ['chest', 1, /^landmine-press$/], ['midchest', 1, /^incline-(?!dumbbell-(curl|shrug)|push)|low-to-high|^decline-push-up/],
+  ['upperchest', 2, /^incline-(?!dumbbell-(curl|shrug)|hammer|push)|low-to-high|^decline-push-up/], ['upperchest', 1, /^(bench-press|dumbbell-bench-press|push-up|landmine-press|pseudo-planche-push-up|close-grip-bench-press|low-to-high-cable-crossover|smith-machine-bench-press)$/],
+  ['chest', 1, /^landmine-press$/], ['midchest', 1, /^incline-(?!dumbbell-(curl|shrug)|hammer|push)|low-to-high|^decline-push-up/],
   ['bench', 2, /bench-press$|^(incline|decline)-dumbbell-press/], ['bench', 1, /floor-press|squeeze-press|machine-chest-press/],
   ['fly', 2, /(^|-)fly$|pec-deck|crossover/], ['fly', 1, /svend/],
   ['pushup', 2, /push-up$/], ['pushup', 1, /scapular-push-up|push-up-shoulder-tap|wall-walk|burpee|sprawl/],
@@ -90,9 +89,9 @@ const RULES = [
   ['row', 2, /(^|-)row$/], ['row', 0, /upright/], ['row', 1, /^rowing$|arm-over-arm/], ['pullup', 2, /(pull|chin)-up$/], ['pullup', 1, /scapular-pull|active-hang/], ['dips', 0, /hip-dip/],
   ['pulldown', 2, /pulldown/], ['pulldown', 1, /straight-arm|lat-prayer/], ['pullover', 2, /pullover|straight-arm|lat-prayer/], ['back', 1, /bird-dog/], ['back lowerback', 0, /squat|dragon|ab-wheel/], ['biceps', 1, /chin-up/], ['biceps', 0, /zercher/],
   // arms
-  ['bicepslong', 2, /^(incline-dumbbell-curl|drag-curl|hammer-curl|rope-hammer-curl)$/], ['bicepsshort', 2, /^(preacher|concentration|spider)-curl/], ['bicepslong bicepsshort', 1, /^(bicep|ez-bar|cable)-curl/],
-  ['hammer', 2, /hammer-curl|reverse-curl/], ['forearms', 1, /hammer-curl/], ['tricepslong', 2, /overhead-tricep|single-arm-dumbbell-tricep/], ['tricepslong', 1, /skull|kickback$/], ['tricepsside', 2, /pushdown$|close-grip-bench|diamond|(^|-)dip$/], ['tricepsside', 1, /skull|tricep-kickback/], ['tricepsside', 0, /chest-dip|hip-dip|lat-pulldown|straight-arm/],
-  ['pushdown', 2, /tricep-pushdown/], ['extension', 2, /tricep-extension|skull/], ['extension', 1, /tricep-kickback/], ['wrists', 2, /^wrist/], ['grip', 2, /dead-hang|farmer|towel-(pull-up|row)/], ['grip', 1, /active-hang|wrist-curl/], ['carry', 2, /farmer/],
+  ['bicepslong', 2, /^(incline-dumbbell-curl|drag-curl|hammer-curl|rope-hammer-curl|incline-hammer-curl)$/], ['bicepsshort', 2, /^(preacher|concentration|spider)-curl/], ['bicepslong bicepsshort', 1, /^(bicep|ez-bar|cable|zottman)-curl/],
+  ['hammer', 2, /hammer-curl|reverse-curl/], ['hammer', 1, /zottman/], ['forearms', 1, /hammer-curl/], ['tricepslong', 2, /overhead-tricep(?!s-stretch)|single-arm-dumbbell-tricep/], ['tricepslong', 1, /skull|kickback$/], ['tricepsside', 2, /pushdown$|close-grip-bench|diamond|(^|-)dip$/], ['tricepsside', 1, /skull|triceps?-kickback/], ['tricepsside', 0, /chest-dip|hip-dip|lat-pulldown|straight-arm/],
+  ['pushdown', 2, /tricep-pushdown/], ['extension', 2, /tricep-extension|skull/], ['extension', 1, /triceps?-kickback/], ['wrists', 2, /^wrist/], ['grip', 2, /dead-hang|farmer|suitcase|towel-(pull-up|row)/], ['grip', 1, /active-hang|wrist-curl/], ['carry', 2, /farmer|suitcase/],
   // legs
   ['squats', 2, /squat/], ['squats', 1, /split-squat|wall-sit|leg-press/], ['squats', 0, /thrust|calf/], ['lunge', 2, /lunge|split-squat|step-up/], ['lunge', 1, /step-down|skater-squat/], ['legpress', 2, /leg-press$/],
   ['deadlifts', 2, /deadlift|rack-pull/], ['deadlifts', 1, /romanian|stiff/], ['hinge', 2, /deadlift|rack-pull|good-morning|pull-through|kettlebell-swing/], ['hinge', 1, /back-extension|reverse-hyper|jefferson|sumo|trap-bar/],
@@ -100,26 +99,26 @@ const RULES = [
   ['abduction', 2, /hip-abduction|clamshell|fire-hydrant|lateral-walk|monster-walk|side-lying-leg/], ['abduction', 1, /lateral-shuffle|side-step|curtsy|hip-airplane|frog/], ['calfraise', 2, /calf-raise/], ['shins calves', 2, /tibialis/], ['calf calfraise', 0, /tibialis/],
   ['glutes', 1, /^(deadlift|snatch-grip-deadlift|deficit-deadlift|trap-bar-deadlift|rack-pull)$|squat|^box-jump/], ['glutes', 2, /bulgarian|dumbbell-sumo-squat|kettlebell-swing/], ['glutes', 0, /sissy|spanish/], ['quads', 1, /dumbbell-sumo-squat|curtsy/], ['adductors', 2, /cossack/], ['adductors', 1, /sumo|lateral-lunge|frog-pump/],
   // core
-  ['crunches', 2, /crunch|sit-up/], ['crunches', 1, /heel-tap|toe-touch|v-up|knee-tuck/], ['legraise', 2, /hanging-|knee-raise|lying-leg-raise|flutter|v-up/], ['legraise', 0, /side-lying/], ['legraise', 1, /reverse-crunch|knee-tuck|dragon/], ['lowerabs', 2, /hanging-|knee-raise|lying-leg-raise|reverse-crunch|flutter|knee-tuck|dragon/], ['lowerabs', 1, /v-up|hollow|dead-bug|ab-wheel|mountain|l-sit-hold/], ['lowerabs legraise', 0, /side-lying/],
+  ['crunches', 2, /crunch|sit-up/], ['crunches', 1, /heel-tap|toe-touch|v-up|knee-tuck/], ['legraise', 2, /hanging-|knee-raise|lying-leg-raise|flutter|v-up/], ['legraise', 0, /side-lying/], ['legraise', 1, /reverse-crunch|knee-tuck|dragon|l-sit-(knee-)?kicks/], ['lowerabs', 2, /hanging-|knee-raise|lying-leg-raise|reverse-crunch|flutter|knee-tuck|dragon/], ['lowerabs', 1, /v-up|hollow|dead-bug|ab-wheel|mountain|l-sit-hold/], ['lowerabs', 2, /l-sit-(knee-)?kicks/], ['lowerabs legraise', 0, /side-lying/],
   ['planks', 2, /plank/], ['planks', 1, /hollow|dead-bug|mountain|ab-wheel|shoulder-tap|bird-dog|inchworm|bear/], ['planks', 0, /planche/], ['planks', 2, /^(side-|bear-)?plank|copenhagen|plank-/], ['rotation', 2, /twist|woodchop/], ['rotation', 1, /pallof|bicycle|heel-tap/], ['rotation stretching', 0, /tibialis/],
   // powerlifting: the three lifts, then what trains them
   ['powerlifting', 2, /^(bench-press|squat|deadlift|sumo-deadlift|squat-low-bar|pause-squat)$/], ['powerlifting', 1, /^(close-grip-bench-press|incline-bench-press|front-squat|box-squat|rack-pull|deficit-deadlift|romanian-deadlift|good-morning|barbell-floor-press|stiff-leg-deadlift|snatch-grip-deadlift|overhead-press|barbell-row)$/],
   // cardio and conditioning
-  ['conditioning', 2, /^(rowing|skierg|assault-bike|battle-ropes|jump-rope|sled-)/], ['conditioning', 1, /^(running|treadmill|stair-climber|cycling|elliptical|swimming|farmer|mountain|jump-squat|wall-walk|renegade)/], ['cardio', 2, /^(burpee|jumping-jack|high-knees)$/], ['cardio', 1, /^mountain-climber/],
+  ['conditioning', 2, /^(rowing|skierg|assault-bike|battle-ropes|jump-rope|sled-)/], ['conditioning', 1, /^(farmer|suitcase|mountain|jump-squat|wall-walk|renegade|inchworm|crab-walk)/], ['cardio', 2, /^(burpee|jumping-jack|high-knees)$/], ['cardio', 1, /^mountain-climber/],
   ['run', 2, /^running|jog$|jogging|treadmill-run/], ['run', 1, /high-knees/], ['walk', 2, /^walking$|hiking|incline-walk/], ['cycle', 2, /cycling|assault-bike/], ['cycle', 1, /elliptical/], ['stairs', 2, /stair/], ['rowerg', 2, /^(rowing|skierg)$/],
   ['jumps', 2, /jump|jack|skater-hop/], ['jumps', 1, /burpee|squat-thrust|explosive/], ['footwork', 2, /fast-feet|shuffle|high-knees/], ['footwork', 1, /skater-hop|jump-rope|jack$|side-step/], ['sleds', 2, /^sled/], ['calves', 1, /jump-rope|jack$/],
   ['lowimpact', 2, /^(walking|cycling|elliptical|rowing|skierg|swimming|assault-bike|treadmill-incline-walk|hiking|sled-)/], ['lowimpact', 1, /^(stair|battle|bear-crawl|kettlebell-swing)/],
   ['fullbody', 2, /burpee|sprawl|^(rowing|skierg|swimming|assault-bike|elliptical|bear-crawl|sled-|battle)/], ['fullbody', 1, /jack$|squat-thrust|kettlebell-swing|mountain/],
   ['explosive', 2, /jump-squat|box-jump|explosive|kettlebell-swing|skater-hop|push-press|burpee/], ['explosive', 1, /jump-rope|sprawl|battle|sled-push|hip-drive|assault|treadmill-run|jack/],
   // stretching
-  ['stretching', 1, /jefferson|inchworm|wall-slide|dead-hang|cossack|hip-airplane|scapular-push/], ['stretchup', 2, /doorway-chest|cross-body|arm-circles/], ['stretchup', 1, /wall-slide|dead-hang|worlds-greatest|childs|torso-twist|scapular-push/], ['stretchback', 2, /cat-cow|childs|torso-twist|jefferson/], ['stretchback', 1, /forward-fold|worlds-greatest|dead-hang|inchworm/],
+  ['stretching', 1, /jefferson|inchworm|wall-slide|dead-hang|cossack|hip-airplane|scapular-push/], ['stretchup', 2, /doorway-chest|cross-body|arm-circles|triceps-stretch/], ['stretchup', 1, /wall-slide|dead-hang|worlds-greatest|childs|torso-twist|scapular-push/], ['stretchback', 2, /cat-cow|childs|torso-twist|jefferson/], ['stretchback', 1, /forward-fold|worlds-greatest|dead-hang|inchworm/],
   ['stretchhips', 2, /hip-flexor|worlds-greatest|leg-swings|butterfly|cossack|hip-airplane/], ['stretchlegs', 2, /hamstring-stretch|quad-stretch|forward-fold|calf-stretch|leg-swings/], ['stretchlegs', 1, /butterfly|hip-flexor|jefferson|inchworm|cossack|worlds/], ['moving', 2, /cat-cow|arm-circles|worlds-greatest|leg-swings|torso-twist|jefferson|inchworm|wall-slide|cossack|hip-airplane|scapular-push/],
   // one joint, whatever the table says; exercises done for time that still move
   ['compound', 0, /sissy|nordic|hamstring-curl|walkout|calf-raise|tibialis|clamshell|hydrant|donkey-kick|kickback|hip-abduction|side-lying|(lateral|monster)-walk|external-rotation|pull-apart|^prone|^neck/],
   ['isolation', 2, /sissy|nordic|hamstring-curl|walkout|calf-raise|tibialis|clamshell|hydrant|donkey-kick|kickback|hip-abduction|side-lying|(lateral|monster)-walk|external-rotation|pull-apart|^prone|^neck/], ['isolation', 0, /^stair/],
   ['hold', 0, /mountain|flutter|crab-walk/],
   // one arm or one leg at a time
-  ['oneside', 2, /single-(leg|arm)|one-arm|lunge|split-squat|step-up|step-down|pistol|shrimp|skater-squat|concentration|meadows|copenhagen|kickback|donkey-kick|hydrant|clamshell|side-lying|airplane|standing-hip|cossack|side-plank/], ['oneside', 0, /stair|tricep-kickback/],
+  ['oneside', 2, /single-(leg|arm)|one-arm|lunge|split-squat|step-up|step-down|pistol|shrimp|skater-squat|concentration|meadows|copenhagen|kickback|donkey-kick|hydrant|clamshell|side-lying|airplane|standing-hip|cossack|side-plank/], ['oneside', 0, /stair|^tricep-kickback/], ['oneside', 2, /^suitcase/],
 ];
 
 // ---- POPULARITY ---- 0 to 100, to order the exercises that fit equally well.
@@ -174,7 +173,10 @@ const GUESSED = `
   banded-standing-hip-abduction 24, commando-pull-up 24, l-sit-pull-up 24, sled-pull-arm-over-arm 24, shrimp-squat 24, single-leg-box-squat 24, step-down 24,
   spanish-squat 24, bear-plank 24, half-burpee 24, prone-t-raise 24, active-hang 24, skater-squat 22, banded-woodchop 22, reverse-snow-angel 22, lateral-raise-hold 20,
   hip-airplane 20, banded-frog-pump 20, lying-hamstring-walkout 20, towel-hamstring-curl 20, jefferson-curl-dumbbell 20, jefferson-curl-kettlebell 20, doorway-row 20,
-  towel-pull-up 20, sled-pull-hip-drive 20, seal-jack 20, crab-walk 20, cable-pallof-hold 20, towel-row 18, banded-dead-bug 18`;
+  towel-pull-up 20, sled-pull-hip-drive 20, seal-jack 20, crab-walk 20, cable-pallof-hold 20, towel-row 18, banded-dead-bug 18, cable-triceps-kickback 40, overhead-triceps-stretch 39, wrist-curl-barbell 38, incline-hammer-curl 37,
+  farmer-carry-kettlebell 36, zottman-curl 34, suitcase-carry 34, farmer-carry-trap-bar 30, wrist-extension-barbell 28, suitcase-carry-kettlebell 28, l-sit-hold-hanging 28,
+  dumbbell-face-pull 26, dragon-flag-tuck 26, bent-over-dumbbell-face-pull 24, dragon-flag-negative 24, wrist-curl-kettlebell 22, l-sit-kicks 22, dragon-flag-advanced-tuck 22,
+  wrist-extension-kettlebell 20, l-sit-kicks-hanging 20, l-sit-knee-kicks 20, l-sit-knee-kicks-hanging 20, dragon-flag-one-leg 20, dragon-flag-straddle 20`;
 const read = (s) => s.trim().split(/,\s*/).map((x) => x.split(/\s+/)).map(([id, n]) => [id, +n]);
 export const POPULAR = Object.fromEntries([...read(LOGGED), ...read(GUESSED)]);
 // The user's own exercises come first among those that fit equally well.
@@ -192,7 +194,7 @@ export function tagsOf(e) {
   up(GEAR_TAGS[e.equipment] || (FREE.includes(e.equipment) ? 'bodyweight' : ''), 2);
   if (e.category === 'isolation') up('isolation', 2); else if (!moving && e.main.length + e.helps.length > 1 && !e.main.every((p) => p === 'abs' || p === 'obliques')) up('compound', 2);
   if (e.category === 'hold' || e.type === 'hold' || e.category === 'mobility') up('hold', 2);
-  if (e.category === 'cardio') up('cardio', 2);
+  if (e.category === 'cardio') up('cardio conditioning', 2);
   if (e.category === 'conditioning') { up('conditioning', 2); up('cardio', 1); }
   if (e.category === 'mobility') up('stretching', 2);
   const id = e.custom ? e.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : e.id;
