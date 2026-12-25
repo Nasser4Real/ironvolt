@@ -149,19 +149,25 @@ const F3 = HEAD + 'in vec2 vUv; uniform sampler2D uPic; out vec4 o; void main() 
 
 // ---------- drawing ----------
 const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
-let gl = null, G = null; // the context and everything made with it, for the whole life of the app
-function start() {
+let gl = null, G = null, made = null; // the context, everything made with it, for the whole life of the app, and the programs being made
+function compile() { // asks for the four programs without waiting: the phone makes them in the background
   gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, premultipliedAlpha: true, powerPreference: 'low-power' });
   if (!gl) throw new Error('no WebGL 2');
-  const program = (v, f) => {
-    const p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); }
-    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+  made = [[V1, F1], [VS, FS], [V2, F2], [V2, F3]].map((two) => {
+    const p = gl.createProgram(), parts = two.map((src, i) => { const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+    gl.linkProgram(p); return { p, parts };
+  });
+}
+function start() {
+  if (!made) compile();
+  const [see, cast, shade, last] = made.map(({ p, parts }) => {
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) { made = null; throw new Error(gl.getProgramInfoLog(p) || parts.map((s) => gl.getShaderInfoLog(s)).join(' ')); }
     const u = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const { name } = gl.getActiveUniform(p, i); u[name] = gl.getUniformLocation(p, name); }
     return { p, u };
-  };
+  });
+  made = null;
   const texture = (filter) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, filter); for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE); return t; };
-  G = { see: program(V1, F1), cast: program(VS, FS), shade: program(V2, F2), last: program(V2, F3), bones: texture(gl.NEAREST), tones: texture(gl.NEAREST), pic: texture(gl.LINEAR), seen: texture(gl.NEAREST), shadow: texture(gl.NEAREST), empty: gl.createVertexArray(), depth: gl.createRenderbuffer(), fb: gl.createFramebuffer(), fbPic: gl.createFramebuffer(), fbShadow: gl.createFramebuffer(), w: 0, h: 0, meshes: new Set() };
+  G = { see, cast, shade, last, bones: texture(gl.NEAREST), tones: texture(gl.NEAREST), pic: texture(gl.LINEAR), seen: texture(gl.NEAREST), shadow: texture(gl.NEAREST), empty: gl.createVertexArray(), depth: gl.createRenderbuffer(), fb: gl.createFramebuffer(), fbPic: gl.createFramebuffer(), fbShadow: gl.createFramebuffer(), w: 0, h: 0, meshes: new Set() };
   gl.bindTexture(gl.TEXTURE_2D, G.shadow); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32UI, LIVE.shadow, LIVE.shadow);
   gl.bindFramebuffer(gl.FRAMEBUFFER, G.fbShadow); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, G.shadow, 0);
   const deep = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, deep); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, LIVE.shadow, LIVE.shadow); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, deep);
@@ -274,13 +280,29 @@ if (canvas) {
   canvas.setAttribute('role', 'img');
   document.addEventListener('visibilitychange', resume);
   // The phone can take the graphics chip back: everything is made again.
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G = null; });
+  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); G = made = null; });
   canvas.addEventListener('webglcontextrestored', () => { const S = now; if (S) try { start(); S.scene = build(S.body, S.ex); S.dirty = true; } catch (e) { fail(S, e); } });
   let drag = null;
   canvas.addEventListener('pointerdown', (e) => { if (!now) return; drag = [e.clientX, e.clientY, now.yaw, now.pitch]; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', (e) => { if (!drag || !now) return; now.yaw = drag[2] - (e.clientX - drag[0]) * 0.011; now.pitch = Math.max(-0.05, Math.min(1.35, drag[3] + (e.clientY - drag[1]) * 0.008)); now.dirty = true; if (Math.abs(e.clientX - drag[0]) > 12) now.holder.classList.add('turned'); });
   for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, () => { drag = null; });
 }
+// Prepares what every exercise needs (the body, the programs, a first tiny picture), so the first tap has little left to do.
+export async function readyLive(id) {
+  if (!canLive() || G || made || asked) return;
+  try {
+    const [body, ex] = await Promise.all([open(BODY), open(id)]);
+    if (G || made || asked) return; // the user was faster
+    compile(); await new Promise((r) => setTimeout(r, LIVE.wait));
+    if (G || asked || document.hidden) return;
+    start(); await new Promise((r) => setTimeout(r));
+    if (!G || asked) return;
+    const S = { body, ex, t: 0, yaw: ex.cam[0], pitch: ex.cam[1] };
+    S.scene = build(body, ex); frameIt(S); draw(S);
+  } catch (e) { console.warn('Live 3D:', e); } // showLive tries again, and shows the picture if it still fails
+}
+// The finger is on an exercise: its file is opened during the tap.
+export const soonLive = (id) => { if (canLive()) open(id).catch(() => {}); };
 // Shows an exercise in `holder`. failed: called when it cannot be drawn.
 export async function showLive(holder, id, { name, play = true, failed }) {
   const turn = ++asked, keep = now?.id === id ? now : null; // the same page drawn again: same angle, same moment

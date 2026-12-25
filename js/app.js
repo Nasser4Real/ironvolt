@@ -1,6 +1,6 @@
 // Screens and interactions.
-import { canLive, liveFile, showLive } from './live3d.js';
-import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
+import { canLive, liveFile, readyLive, showLive, soonLive } from './live3d.js';
+import { APP, IMAGE_BASE, LIVE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
 import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from './account.js';
 import { freshData, load, save, accountStore, safeStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION, PROGRAMS, addProgram } from './store.js';
@@ -939,6 +939,7 @@ function render(keep = false) {
   }
   const live = $('[data-live]');
   if (live) { const e = E.getEx(live.dataset.live); showLive(live, e.id, { name: e.name, play: !still(), failed: () => { live.classList.remove('live'); live.innerHTML = img(e, 1, 'photo'); } }); } // no 3D here: the pixel picture
+  fetchNear();
   if ($('#board')) loadBoard();
   if ($('.poster canvas')) poster($('.poster canvas'));
   const cat = $('#cats .on'); if (cat) cat.parentElement.scrollLeft = cat.offsetLeft - 60; // the chosen category in view
@@ -1673,6 +1674,20 @@ async function warmImages(ids) {
   }
 }
 
+// The 3D of the exercises on the screen is fetched before the tap, and opened as soon as the finger is down.
+const EXERCISE = '[data-to=exercise][data-id], [data-a=pick][data-ex]', exOf = (el) => el && E.getEx(el.dataset.id || el.dataset.ex), near = new Set();
+let nearTimer = 0;
+function fetchNear() {
+  clearTimeout(nearTimer);
+  nearTimer = setTimeout(() => {
+    if (!canLive() || !navigator.onLine || navigator.connection?.saveData) return;
+    const seen = [...document.querySelectorAll(EXERCISE)].filter((el) => { const b = el.getBoundingClientRect(); return b.height && b.bottom > 0 && b.top < innerHeight; }).map(exOf).filter((e) => e?.own && !near.has(e.id));
+    for (const { id } of seen.slice(0, LIVE.near)) { near.add(id); fetch(liveFile(id)).then((r) => r.ok ? r.arrayBuffer() : Promise.reject()).catch(() => near.delete(id)); }
+  }, 250);
+}
+document.addEventListener('scroll', fetchNear, { capture: true, passive: true });
+document.addEventListener('pointerdown', (ev) => { const e = exOf(ev.target.closest?.(EXERCISE)); if (e?.own) soonLive(e.id); }, { passive: true });
+
 // ---------- start ----------
 (async () => {
   E = createEngine();
@@ -1684,6 +1699,7 @@ async function warmImages(ids) {
   rebuild();
   try { recalc(); } catch { data.tuning = {}; rebuild(); recalc(); }
   render();
+  setTimeout(() => readyLive(data.workouts.flatMap((w) => w.items).map((i) => i.ex).find((id) => E.getEx(id)?.own) || 'squat'), LIVE.ahead);
   if (failed) toast('Saving is blocked in this browser. Your progress will not be kept.');
   if (data.onboarded) protectStorage();
   safeStore.get().then((x) => { safe = x || null; }).catch(() => {});

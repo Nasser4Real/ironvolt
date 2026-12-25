@@ -17,6 +17,9 @@ export const LIVE = { on: true,
   margin: 1.12,  // air around the body in the card
   gear: 1.2,     // the gear moves the camera back by this much at most
   shadow: 2048,  // sharpness of the shadow on the floor
+  ahead: 1200,   // ms after the app opens: the 3D is prepared, so the first exercise shows at once
+  wait: 400,     // ms the phone gets to prepare the drawing in the background
+  near: 12,      // how many of the exercises on the screen are fetched before you tap one
 };
 
 // Illustrations are loaded from this pinned address and kept on the phone for offline use.
