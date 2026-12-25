@@ -1,4 +1,5 @@
 // Screens and interactions.
+import { canLive, liveFile, showLive } from './live3d.js';
 import { APP, IMAGE_BASE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
 import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
 import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from './account.js';
@@ -732,7 +733,7 @@ V.exercise = ({ id }) => {
   const versions = VERSIONS.find((v) => v.some(([x]) => x === id)) || [];
   return `${head(esc(e.name))}<main>
     ${versions.length ? `<div class="seg" style="--n:${versions.length > 4 ? 3 : versions.length > 3 ? 2 : versions.length}">${versions.map(([x, t]) => btn('exVersion', t, x === id ? 'on' : '', `data-id="${esc(x)}" aria-pressed="${x === id}"`)).join('')}</div>` : ''}
-    <div class="bigimg" data-frames="${e.art ? esc(e.id) : ''}">${img(e, 1, 'photo')}</div>
+    ${e.own && canLive() ? `<div class="bigimg live" data-live="${esc(e.id)}"></div>` : `<div class="bigimg" data-frames="${e.art ? esc(e.id) : ''}">${img(e, 1, 'photo')}</div>`}
     <section class="card"><div class="between"><h3>Level ${L.level}</h3><span class="dim small">${L.left} XP to next</span></div>${bar(L.progress, THEME.accent)}
       <div class="chips"><span class="chip">${esc(e.equipment)}</span>${e.muscles.cardio ? `<span class="chip on">Cardio</span>` : ''}</div></section>
     ${Object.keys(e.parts).length ? `<section class="card"><h3>Muscles</h3><div class="worked">${exerciseMap(e, 'both', null)}<div>${[['Main', e.main, 'on'], ['Secondary', e.helps, ''], ['Accessory', e.minor, 'faint']].map(([t, l, on]) => [t, l.filter((p) => PARTS[p]), on]).filter(([, l]) => l.length).map(([t, l, on]) => `<h4>${t}</h4><div class="chips">${l.map((p) => `<span class="chip ${on}">${PARTS[p].name}</span>`).join('')}</div>`).join('')}</div></div></section>` : ''}
@@ -936,6 +937,8 @@ function render(keep = false) {
     order.slice(1, 3).forEach((k) => { const p = new Image(); p.crossOrigin = 'anonymous'; p.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${k}.svg`; });
     frameTimer = setInterval(() => { n = (n + 1) % 4; im.src = `${IMAGE_BASE}${f.dataset.frames}/frame-${order[n]}.svg`; }, 650);
   }
+  const live = $('[data-live]');
+  if (live) { const e = E.getEx(live.dataset.live); showLive(live, e.id, { name: e.name, play: !still(), failed: () => { live.classList.remove('live'); live.innerHTML = img(e, 1, 'photo'); } }); } // no 3D here: the pixel picture
   if ($('#board')) loadBoard();
   if ($('.poster canvas')) poster($('.poster canvas'));
   const cat = $('#cats .on'); if (cat) cat.parentElement.scrollLeft = cat.offsetLeft - 60; // the chosen category in view
@@ -1664,7 +1667,7 @@ async function warmImages(ids) {
   ids ||= [...new Set(data.workouts.flatMap((w) => w.items.map((i) => i.ex)))];
   for (const id of ids) {
     const e = E.getEx(id);
-    if (e?.own) { for (const name of [1, 'move']) { try { await fetch(ownFrame(id, name)); } catch { return; } } continue; }
+    if (e?.own) { for (const file of [ownFrame(id, 1), canLive() ? liveFile(id) : ownFrame(id, 'move')]) { try { await fetch(file); } catch { return; } } continue; }
     if (!e?.art) continue;
     for (const f of [1, 2, 3]) { try { await fetch(`${IMAGE_BASE}${id}/frame-${f}.svg`); } catch { return; } }
   }

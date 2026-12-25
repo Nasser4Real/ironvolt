@@ -9,6 +9,16 @@ export const APP = { noName: 'No name', name: 'VOLTT', version: '0.1.0',
   dev: true, // the Dev tab, with every animation and simulation. Put false before sharing the app.
 };
 
+// The live 3D demonstration on the page of an exercise (js/live3d.js). on: false brings back the pixel pictures.
+export const LIVE = { on: true,
+  pixels: 1300,  // sharpness: the side, in pixels, of the square it is drawn in before it is fitted to the screen
+  melt: 0.034,   // m: how far the shading of the muscles melts together
+  line: 0.0065,  // m: width of the contour
+  margin: 1.12,  // air around the body in the card
+  gear: 1.2,     // the gear moves the camera back by this much at most
+  shadow: 2048,  // sharpness of the shadow on the floor
+};
+
 // Illustrations are loaded from this pinned address and kept on the phone for offline use.
 export const IMAGE_BASE =
   'https://cdn.jsdelivr.net/gh/bryllim/workout-guide@aac599224bb9780305239607ef98540b7e0ce389/packages/workout-guide/assets/';
