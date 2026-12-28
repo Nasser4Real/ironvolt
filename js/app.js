@@ -1,7 +1,7 @@
 // Screens and interactions.
-import { canLive, liveFile, readyLive, showLive, soonLive } from './live3d.js';
+import { bodyReady, canLive, liveFile, readyLive, setBody, showLive, soonLive } from './live3d.js';
 import { APP, IMAGE_BASE, LIVE, MUSCLES, PARTS, PART_GROUPS, TIERS, tierOf, TRAITS, KINDS, GOALS, MAX_GOALS, EXPERIENCE, GEAR, THEME, THEMES, DEFAULT_THEME, TUNING } from './config.js';
-import { createEngine, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
+import { createEngine, DAY, dayKey, weekKey, weekStart, activeDays, dayOf, spread } from './engine.js';
 import { createAccount, MAIL_FROM, nickname, nameKey, boardCard, together } from './account.js';
 import { freshData, load, save, accountStore, safeStore, protectStorage, readBackup, exportBackup, migrate, applyPlan, refill, DATA_VERSION, PROGRAMS, addProgram } from './store.js';
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from './week.js';
@@ -190,7 +190,7 @@ function boardAll() {
 function rebuild() {
   try { E = createEngine(data?.tuning, data?.custom); } catch { E = createEngine({}, data?.custom); }
 }
-const recalc = () => { E.syncWeeks(data); state = E.derive(data); if (data.onboarded && E.prepareWeek(data, state)) { persist(); state = E.derive(data); } setFigure(data.profile.sex); setTheme(data.settings.theme); };
+const recalc = () => { E.syncWeeks(data); state = E.derive(data); if (data.onboarded && E.prepareWeek(data, state)) { persist(); state = E.derive(data); } setFigure(data.profile.sex); setBody(data.profile.sex); setTheme(data.settings.theme); };
 const changed = () => { persist(); recalc(); };
 const getWorkout = (id) => data.workouts.find((w) => w.id === id);
 const getSplit = (id) => data.routines.find((r) => r.id === id);
@@ -308,7 +308,7 @@ const weekIds = (days) => [...new Set(days.filter(Boolean))];
 const letterOf = (s, id) => { const wk = multi(s) && (s.weeks.find((x) => x.includes(id)) || s.days); return letterAt(wk ? weekIds(wk).indexOf(id) : s.workouts.indexOf(id)); };
 const splitDays = (s) => s.days.filter((id) => getWorkout(id)).length;
 const lockMark = (s) => (s.fixed ? `<span class="locked" title="Locked days">${icon('lock', 15)}</span>` : '');
-const daysText = (s) => { const n = splitDays(s), wk = multi(s) ? `, week ${E.weekNo(s) + 1} of ${s.weeks.length}` : ''; return (n && n < s.want && data.plan.includes(s.id) ? `${n} of ${s.want} days a week` : n ? `${plural(n, 'day')} a week` : 'No day planned yet') + wk; };
+const daysText = (s) => { const n = splitDays(s), wk = !multi(s) ? '' : E.waiting(s) ? ', starts Monday' : `, week ${E.weekNo(s) + 1} of ${s.weeks.length}`; return (n && n < s.want && data.plan.includes(s.id) ? `${n} of ${s.want} days a week` : n ? `${plural(n, 'day')} a week` : 'No day planned yet') + wk; };
 // Days a week on a scale, then the days themselves. days: 7 true or false. attrs: what the actions need to find them.
 const pickedDays = (days, attrs) => `<div class="week">${days.map((on, i) => btn('pickDay', `<span class="dot pick ${on ? 'on' : ''}">${DAYS[i][0]}</span>`, 'cell', `data-day="${i}" ${attrs} aria-pressed="${!!on}" aria-label="${DAYS[i]}"`)).join('')}</div>`;
 const dayCount = (n) => `<b class="num">${n}</b> ${n === 1 ? 'day' : 'days'} a week`;
@@ -352,9 +352,22 @@ async function fitPlan(plan = data.plan) {
   data.plan = plan; unstack(data); arrange(data, E); changed(); render(true);
   return true;
 }
+// A split of several weeks: how much of it is done.
+const progressBar = (s) => { if (!multi(s)) return ''; const p = E.progress(data, s); return `<span class="prog"><span class="between"><span class="dim small">${p.done} of ${plural(p.total, 'workout')} done</span><b class="small">${p.total ? Math.floor((p.done / p.total) * 100) : 0}%</b></span>${bar(p.done / (p.total || 1), THEME.accent)}</span>`; };
+const underway = (s) => multi(s) && !E.waiting(s) && (E.weekNo(s) > 0 || E.progress(data, s).done > 0);
+// Continue, or start again at week 1? Returns '' (cancelled), 'on' or 'again'. Starting again is done here, saving is up to the caller.
+async function askStart(s, on) {
+  const now = Date.now(), t = dayOf(now), gone = s.weeks[0].flatMap((id, i) => (i < t && getWorkout(id) ? [DAYS[i]] : [])), p = E.progress(data, s);
+  const c = await sheet(on ? `Continue ${s.name}?` : 'Start again at week 1?', `<p class="dim">${p.done} of ${plural(p.total, 'workout')} done, week ${E.weekNo(s) + 1} of ${s.weeks.length}.</p><p class="dim small">Starting again puts the bar back to 0. Your history, your levels and the changes you made to the weeks stay.${gone.length ? ` This week, ${gone.join(' and ')} already went by.` : ''}</p>`, [
+    ...(on ? [['on', `Continue at week ${E.weekNo(s) + 1}`, 'big']] : []), ['now', `Start at week 1${t ? ', this week' : ''}`, on ? 'line' : 'big'], ...(t ? [['monday', 'Start at week 1, next Monday', 'line']] : []), ['', 'Cancel', 'text dim center']]);
+  if (!c || c === 'on') return c || '';
+  E.syncWeeks(data); E.restart(s, c === 'monday' ? weekStart(now) + 7.5 * DAY : now); E.syncWeeks(data);
+  return 'again';
+}
+const startText = (s) => `${s.name}: week 1 starts ${E.waiting(s) ? 'on Monday' : 'this week'}.`;
 const circles = (s) => `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, letterOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`;
 const splitNames = (s) => (multi(s) ? weekIds(s.days) : s.workouts).map((id) => getWorkout(id)).filter(Boolean).map((w) => { const l = letterOf(s, w.id); return `<span class="tag" style="--c:${KINDS[E.kind(w)].color}"><b>${l}</b>${esc(w.name.replace(new RegExp(` ${l}$`), ''))}</span>`; }).join(s.fixed ? '' : '<i aria-hidden="true">›</i>') || '<span>No workouts yet</span>';
-const splitBody = (s, right) => `<span class="between"><b class="name">${esc(s.name)} ${lockMark(s)}</b>${right}</span>${dayHead()}${circles(s)}<span class="names">${splitNames(s)}</span>`;
+const splitBody = (s, right) => `<span class="between"><b class="name">${esc(s.name)} ${lockMark(s)}</b>${right}</span>${progressBar(s)}${dayHead()}${circles(s)}<span class="names">${splitNames(s)}</span>`;
 const pickSplits = () => data.routines.map((s) => { const on = data.plan.includes(s.id);
   const n = splitDays(s), pick = btn('follow', splitBody(s, `<span class="dim small">${daysText(s)}</span><span class="mark">${icon(on ? 'check' : 'plus', 20)}</span>`), on ? '' : 'card splitcard', `data-id="${s.id}" aria-pressed="${on}"`);
   return !on ? pick : `<section class="card splitcard on">${pick}${s.fixed || !n ? '' : `<div class="between"><span class="dim small">Days a week</span>${stepper('perWeek', n, `data-id="${s.id}"`, `One day less of ${esc(s.name)}`, `One day more of ${esc(s.name)}`, n < 2)}</div>`}</section>`; }).join('');
@@ -381,7 +394,7 @@ function splitBoard() {
   if (data.seenDay !== key) { arrowFrom = data.seenDay && t ? t - 1 : null; data.seenDay = key; persist(); } // a new day: the arrow moves
   const from = arrowFrom; arrowFrom = null;
   const row = (s) => { const week = E.week(data, now, [s]), gone = E.missed(data, s, now);
-    return `<div class="srow"><div class="between"><b>${esc(s.name)} ${lockMark(s)}</b><span class="dim small">${daysText(s)}</span></div><div class="week">${week.map(([p], i) => {
+    return `<div class="srow"><div class="between"><b>${esc(s.name)} ${lockMark(s)}</b><span class="dim small">${daysText(s)}</span></div>${progressBar(s)}<div class="week">${week.map(([p], i) => {
       const g = gone[i]; // a day that went by: its workout moved on, the letter stays, faded
       if (!p) return g ? btn('openDay', dot(g, letterOf(s, g.id), 'missed'), 'cell', `data-id="${g.id}" data-split="${s.id}" aria-label="${DAYS[i]}: ${esc(g.name)}, ${esc(s.name)}, not done"`) : '<span class="dot off"></span>';
       const st = p.session ? 'done' : i < t ? 'missed' : '', n = letterOf(s, p.workout.id);
@@ -637,8 +650,9 @@ function weeksCard(s, k) {
   const n = s.weeks?.length || 1, draft = route().draft ?? n, cur = E.weekNo(s), P = PROGRAMS.find((x) => x.id === s.program);
   const change = draft === n ? '' : `<p class="dim small">${draft > n ? `${draft - n === 1 ? `Week ${draft}` : `Weeks ${n + 1} to ${draft}`} will start as a copy of week ${n}.${s.fixed ? '' : ' The days get locked: each week keeps its own days.'}` : `${n - draft === 1 ? `Week ${n}` : `Weeks ${draft + 1} to ${n}`} will be removed. The workouts stay in Workouts.`}</p>${btn('weeksApply', 'VALIDATE', 'big', `data-id="${s.id}"`)}`;
   return `<section class="card"><div class="between"><h3>Weeks</h3>${stepper('weeksDraft', plural(draft, 'week'), `data-id="${s.id}"`, 'One week less', 'One week more', draft < 2)}</div>${change}
-    ${n > 1 ? `<div class="between"><span class="dim small">This week is</span>${stepper('weekNow', `Week ${cur + 1}`, `data-id="${s.id}"`, 'Back one week', 'On one week')}</div>
+    ${n > 1 ? `${progressBar(s)}${E.waiting(s) ? '<p class="accent small">Week 1 starts on Monday.</p>' : ''}<div class="between"><span class="dim small">This week is</span>${stepper('weekNow', `Week ${cur + 1}`, `data-id="${s.id}"`, 'Back one week', 'On one week')}</div>
     <div class="weeks">${s.weeks.map((_, i) => btn('weekShow', i + 1, `chip ${i === k ? 'on' : ''} ${i === cur ? 'now' : ''}`, `data-k="${i}" aria-pressed="${i === k}" aria-label="Week ${i + 1}${i === cur ? ', this week' : ''}"`)).join('')}</div>
+    ${underway(s) ? btn('restartSplit', 'Start again at week 1', 'line', `data-id="${s.id}"`) : ''}
     ${P?.notes?.[k + 1] ? `<div class="note">${icon('shield', 18)}<span>${esc(P.notes[k + 1])}</span></div>` : ''}` : '<p class="dim small">A split can last several weeks, each with its own days. After the last week, it starts again.</p>'}</section>`;
 }
 V.split = ({ id, edit, wk }) => {
@@ -1100,7 +1114,7 @@ const A = {
     applyPlan(data, intro.goals, intro.days.flatMap((x, i) => (x ? [i] : [])), E, { gear: intro.gear, experience: intro.experience }); changed();
     return buildWeek(weekColors(), () => introGo('plan'), data.settings.sound);
   },
-  sex: (d) => { data.profile.sex = d.k; changed(); render(true); },
+  sex: (d) => { data.profile.sex = d.k; changed(); render(true); if (d.k === 'f') warmImages(); }, // her own files, for gyms without signal
   unit: (d) => {
     const was = U(), bw = data.settings.bodyweight;
     data.settings.unit = d.u;
@@ -1114,7 +1128,11 @@ const A = {
       if (!s.fixed && s.want) { if (splitDays(s) !== s.want) { s.days = [0, 1, 2, 3, 4, 5, 6].map((i) => spread(s.want).includes(i)); refill(s, getWorkout); } delete s.want; }
       arrange(data, E); changed(); render(true); return;
     }
-    if (await fitPlan([...data.plan, d.id]) && splitDays(s)) toast(`${s.name}: ${dayNames(s.days)}.`);
+    // Followed before: go on where the weeks are now, or from week 1.
+    const { start, began } = s, how = underway(s) ? await askStart(s, true) : 'on';
+    if (!how) return;
+    if (await fitPlan([...data.plan, d.id])) { if (how === 'again') toast(startText(s)); else if (splitDays(s)) toast(`${s.name}: ${dayNames(s.days)}.`); }
+    else if (how === 'again') { E.syncWeeks(data); s.start = start; if (began) s.began = began; else delete s.began; E.syncWeeks(data); }
   },
   arrange: async () => { route().move = null; data.profile.byHand = false; if (await fitPlan()) toast('Your week is arranged.'); },
   perWeek: (d) => {
@@ -1325,7 +1343,8 @@ const A = {
     if (m > 1) { s.weeks = weeks; s.fixed = true; s.start ||= weekKey(Date.now()); } else { s.days = weeks[0]; delete s.weeks; delete s.start; delete s.at; }
     delete r.draft; delete r.wk; makeRoom(s); changed(); render(true); toast(m > 1 ? `${s.name} lasts ${m} weeks.` : `${s.name} is one week again.`);
   },
-  weekNow: (d) => { const s = getSplit(d.id), n = s.weeks.length, k = (E.weekNo(s) + +d.d + n) % n, t = new Date(weekStart(Date.now())); t.setDate(t.getDate() - 7 * k); s.start = dayKey(t.getTime()); delete route().wk; changed(); render(true); toast(`This week is week ${k + 1}.`); },
+  weekNow: (d) => { const s = getSplit(d.id), n = s.weeks.length, k = (E.weekNo(s) + +d.d + n) % n; E.setWeek(s, k); delete route().wk; changed(); render(true); toast(`This week is week ${k + 1}.`); },
+  restartSplit: async (d) => { const s = getSplit(d.id); if (!await askStart(s)) return; delete route().wk; makeRoom(s); changed(); render(true); toast(startText(s)); },
   weekShow: (d) => { route().wk = +d.k; render(true); },
   addProgramSplit: async (d) => {
     const P = PROGRAMS.find((x) => x.id === d.id), n = P.weeks.flat().filter(Boolean).length;
@@ -1666,6 +1685,7 @@ document.addEventListener('visibilitychange', () => {
 async function warmImages(ids) {
   if (!navigator.onLine) return;
   ids ||= [...new Set(data.workouts.flatMap((w) => w.items.map((i) => i.ex)))];
+  await bodyReady();
   for (const id of ids) {
     const e = E.getEx(id);
     if (e?.own) { for (const file of [ownFrame(id, 1), canLive() ? liveFile(id) : ownFrame(id, 'move')]) { try { await fetch(file); } catch { return; } } continue; }
@@ -1679,10 +1699,11 @@ const EXERCISE = '[data-to=exercise][data-id], [data-a=pick][data-ex]', exOf = (
 let nearTimer = 0;
 function fetchNear() {
   clearTimeout(nearTimer);
-  nearTimer = setTimeout(() => {
+  nearTimer = setTimeout(async () => {
     if (!canLive() || !navigator.onLine || navigator.connection?.saveData) return;
-    const seen = [...document.querySelectorAll(EXERCISE)].filter((el) => { const b = el.getBoundingClientRect(); return b.height && b.bottom > 0 && b.top < innerHeight; }).map(exOf).filter((e) => e?.own && !near.has(e.id));
-    for (const { id } of seen.slice(0, LIVE.near)) { near.add(id); fetch(liveFile(id)).then((r) => r.ok ? r.arrayBuffer() : Promise.reject()).catch(() => near.delete(id)); }
+    await bodyReady();
+    const seen = [...document.querySelectorAll(EXERCISE)].filter((el) => { const b = el.getBoundingClientRect(); return b.height && b.bottom > 0 && b.top < innerHeight; }).map(exOf).filter((e) => e?.own).map((e) => liveFile(e.id)).filter((file) => !near.has(file));
+    for (const file of seen.slice(0, LIVE.near)) { near.add(file); fetch(file).then((r) => r.ok ? r.arrayBuffer() : Promise.reject()).catch(() => near.delete(file)); }
   }, 250);
 }
 document.addEventListener('scroll', fetchNear, { capture: true, passive: true });

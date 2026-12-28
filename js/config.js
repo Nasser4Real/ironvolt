@@ -12,6 +12,8 @@ export const APP = { noName: 'No name', name: 'VOLTT', version: '0.1.0',
 // The live 3D demonstration on the page of an exercise (js/live3d.js). on: false brings back the pixel pictures.
 export const LIVE = { on: true,
   pixels: 1300,  // sharpness: the side, in pixels, of the square it is drawn in before it is fitted to the screen
+  look: 4,       // how pixelated the figure is for everyone, 0 (smooth) to 10. Chosen in the lab.
+  grain: [0, 0.67, 1, 1.33, 1.67, 2, 2.5, 3, 3.5, 4.25, 5], // for each look: size of a pixel in points of the screen. 0: smooth; 2 (step 5): as in the pixel pictures
   melt: 0.034,   // m: how far the shading of the muscles melts together
   line: 0.0065,  // m: width of the contour
   margin: 1.12,  // air around the body in the card

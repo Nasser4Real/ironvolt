@@ -606,6 +606,21 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   const names = (t) => E.planned(d, t).map((p) => p.workout.name);
   ok(names(T0)[0] === 'W1 Full Body 1' && names(T0 + 7 * DAY)[0] === 'W2 Legs 1' && names(T0 + 12 * 7 * DAY)[0] === 'W1 Full Body 1', 'pw2: week 2 after week 1, week 1 again after week 12');
   E.syncWeeks(d, T0 + 7 * DAY); ok(s.days === s.weeks[1] && s.at === 1, 'the days of this week');
+  { // progress and starting again
+    const x = JSON.parse(JSON.stringify(d)), q = x.routines.find((r) => r.id === s.id), W5 = T0 + 30 * DAY, ses = (k, t) => { const day = q.weeks[k].findIndex(Boolean); return { id: 's' + k + t, workoutId: q.weeks[k][day], routineId: q.id, due: dayKey(weekStart(t) + (day + 0.5) * DAY), start: t, end: t + 36e5, items: [] }; };
+    x.sessions = [ses(0, T0), ses(1, T0 + 7 * DAY), ses(1, T0 + 8 * DAY)];
+    const p = E.progress(x, q, W5); ok(p.done === 2 && p.total === 66, 'progress: each workout counts once', p);
+    ok(E.weekNo(q, W5) === 4, 'progress: week 5 by the calendar');
+    E.setWeek(q, 2, W5); ok(E.weekNo(q, W5) === 2 && E.progress(x, q, W5).done === 2, 'another week: what is done stays done');
+    x.sessions.push(ses(2, W5 - DAY)); E.restart(q, W5, W5); E.syncWeeks(x, W5);
+    ok(E.weekNo(q, W5) === 0 && E.progress(x, q, W5).done === 0 && x.sessions.length === 4, 'start again: week 1, 0 done, history kept');
+    ok(E.week(x, W5).flat().every((l) => !l.session) && E.week(x, W5).flat().length === q.weeks[0].filter(Boolean).length, 'start again: a workout of the run before does not tick a day of the new week 1');
+    x.sessions.push(ses(0, W5 + 6e4)); ok(E.progress(x, q, W5 + DAY).done === 1, 'start again: new workouts count');
+    ok(E.progress(x, q, W5 + 85 * DAY).done === 0 && E.weekNo(q, W5 + 84 * DAY) === 0, 'after the last week the bar starts from 0');
+    E.setWeek(q, 1, W5 + 85 * DAY); ok(E.progress(x, q, W5 + 85 * DAY).done === 0, 'second run, another week: the first run stays out');
+    E.restart(q, W5 + 7 * DAY, W5); E.syncWeeks(x, W5);
+    ok(E.waiting(q, W5) && !E.week(x, W5).flat().length && E.week(x, W5 + 7 * DAY).flat()[0].workout.name === 'W1 Full Body 1' && E.nextUp(x, W5)?.workout.name === 'W1 Full Body 1', 'start again next Monday: nothing before');
+  }
   s.days[2] = null; E.syncWeeks(d, T0 + 14 * DAY); ok(s.weeks[1][2] === null && s.days === s.weeks[2], 'a change goes back to its week');
 }
 // ---- past lifts: strength standards give back part of the levels ----

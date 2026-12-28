@@ -229,13 +229,29 @@ export function createEngine(overrides = {}, custom = []) {
   }
   // A split of several weeks: s.weeks holds the days of each week, s.start is the Monday of week 1 (dayKey). After the last week it starts again.
   // s.days is always the week of today (syncWeeks), so everything that reads s.days sees the current week.
-  function weekNo(s, t = Date.now()) {
-    const n = s.weeks?.length || 1;
-    if (n < 2 || !s.start) return 0;
-    const k = Math.round((weekStart(t) - weekStart(new Date(`${s.start}T12:00`).getTime())) / (7 * DAY));
-    return ((k % n) + n) % n;
+  const firstDay = (s) => weekStart(new Date(`${s.start}T12:00`).getTime());
+  const weeksIn = (s, t) => (s.weeks?.length > 1 && s.start ? Math.round((weekStart(t) - firstDay(s)) / (7 * DAY)) : 0); // under 0: it starts later
+  const weekNo = (s, t = Date.now()) => Math.max(0, weeksIn(s, t)) % (s.weeks?.length || 1);
+  const waiting = (s, t = Date.now()) => weeksIn(s, t) < 0;
+  const daysAt = (s, t) => (s.weeks?.length > 1 ? (waiting(s, t) ? [] : s.weeks[weekNo(s, t)]) : s.days);
+  // When the current run through the weeks began. s.began: the moment it was started again by hand. After the last week a new run begins by itself.
+  function runFrom(s, now = Date.now()) {
+    const n = s.weeks?.length || 1, laps = Math.floor(Math.max(0, weeksIn(s, now)) / n);
+    return Math.max(s.began || 0, laps ? shiftDay(firstDay(s), laps * n * 7) : 0);
   }
-  const daysAt = (s, t) => (s.weeks?.length > 1 ? s.weeks[weekNo(s, t)] : s.days);
+  // Workouts done in this run, out of all the workouts of all the weeks. The same workout can come back in several weeks.
+  function progress(data, s, now = Date.now()) {
+    const from = runFrom(s, now), due = new Map(), did = new Map();
+    for (const id of (s.weeks || [s.days]).flat()) if (id && data.workouts.some((w) => w.id === id)) due.set(id, (due.get(id) || 0) + 1);
+    for (const x of data.sessions) if (due.has(x.workoutId) && x.start >= from && (!x.routineId || x.routineId === s.id)) did.set(x.workoutId, (did.get(x.workoutId) || 0) + 1);
+    let done = 0, total = 0;
+    for (const [id, n] of due) { total += n; done += Math.min(n, did.get(id) || 0); }
+    return { done, total };
+  }
+  // Starts a split of several weeks again at week 1: this week, or later (at: a moment in the first week). History stays, it just no longer counts for this run.
+  function restart(s, at = Date.now(), now = Date.now()) { s.start = weekKey(at); s.began = now; }
+  // Makes this week the week k (from 0), in the same run.
+  function setWeek(s, k, now = Date.now()) { const from = runFrom(s, now); if (from) s.began = from; s.start = weekKey(shiftDay(weekStart(now), -7 * k)); }
   // s.at: the week s.days belongs to. A change made to s.days goes back to that week first.
   function syncWeeks(data, now = Date.now()) {
     for (const s of data.routines) {
@@ -270,7 +286,7 @@ export function createEngine(overrides = {}, custom = []) {
       if (!split.fixed) return inOrder(data, split, t, now);
       const days = daysAt(split, t), workout = days[day] && data.workouts.find((w) => w.id === days[day]);
       if (!workout) return [];
-      const session = data.sessions.find((s) => (s.due ? s.due === due && s.routineId === split.id : s.workoutId === workout.id && dayKey(s.end) === due));
+      const session = data.sessions.find((s) => !(s.start < split.began) && (s.due ? s.due === due && s.routineId === split.id : s.workoutId === workout.id && dayKey(s.end) === due));
       return [{ split, workout, day, due, session }];
     });
   }
@@ -1102,6 +1118,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, pastLevels, weekNo, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, pastLevels, weekNo, waiting, progress, restart, setWeek, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

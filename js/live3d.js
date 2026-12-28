@@ -1,26 +1,38 @@
-// The live 3D exercises: the athletic character drawn on the graphics chip, at the full sharpness of the screen. Drag to turn.
-// Files: img/live/athletic.bin (the body, once) and img/live/<exercise>.bin (its movement and its gear), made by lab/live.js.
+// The live 3D exercises: the athletic man or woman drawn on the graphics chip, at the full sharpness of the screen. Drag to turn.
+// Files: img/live/man.bin and woman.bin (the bodies) and img/live/<exercise>.bin (its movement and its gear), made by lab/live.js.
+// Both move the same way. Where the gear is fitted on the body (belts, bands), she has her own file: img/live/woman/<exercise>.bin.
 // Same look as the pictures: three tones per color, a dark contour, gym tiles and a shadow under him.
 import { LIVE } from './config.js';
+import { TUBES, tubeAt, tubeFaces } from './flesh.js';
 
-const BODY = 'athletic', FOLDER = 'img/live/';
+const FOLDER = 'img/live/';
+let who = 'man', own = new Set(); // the body shown, and the exercises where the woman has her own file (known once her body is open)
 export const canLive = () => LIVE.on && typeof DecompressionStream === 'function' && typeof WebGL2RenderingContext === 'function';
 
-export const liveFile = (id) => `${FOLDER}${encodeURIComponent(id)}.bin`;
+const address = (name) => `${FOLDER}${name.split('/').map(encodeURIComponent).join('/')}.bin`;
+export const liveFile = (id) => address(who === 'woman' && own.has(id) ? 'woman/' + id : id);
+export const setBody = (sex) => { who = sex === 'f' ? 'woman' : 'man'; }; // from the profile
+// Before asking for liveFile(): the woman's body knows which exercises have her own file.
+export const bodyReady = async () => { if (who === 'woman' && canLive()) try { own = new Set((await open('woman')).own); } catch { /* the shared files, then */ } };
 
 // ---------- files ----------
 const files = new Map();
 function open(name) {
   if (!files.has(name)) {
     const p = (async () => {
-      const res = await fetch(liveFile(name));
+      const res = await fetch(address(name));
       if (!res.ok) throw new Error(`${name}: ${res.status}`);
       return read(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     })();
     files.set(name, p); p.catch(() => files.delete(name)); // try again next time
-    if (files.size > 8) for (const k of files.keys()) if (k !== BODY && k !== name) { files.delete(k); break; }
+    if (files.size > 8) for (const k of files.keys()) if (k !== 'man' && k !== 'woman' && k !== name) { files.delete(k); break; }
   }
   return files.get(name);
+}
+// The body chosen in the profile, and the movement of an exercise for it.
+async function openBoth(id) {
+  if (who === 'man') return Promise.all([open('man'), open(id)]);
+  const body = await open('woman'); own = new Set(body.own); return [body, await open(own.has(id) ? 'woman/' + id : id)];
 }
 // A file: the length of its header, the header (JSON), then numbers cut in planes (low bytes, high bytes) and kept as differences.
 function read(buffer) {
@@ -112,7 +124,7 @@ const FS = HEAD + 'out uvec4 o; void main() { o = uvec4(floatBitsToUint(gl_FragC
 // Second pass: the tones, the creases between muscles and the contour. Normals of the body are melted over uSoft pixels, so no joint shows.
 const V2 = HEAD + 'out vec2 vUv; void main() { vUv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0; gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0); }';
 const F2 = HEAD + `
-uniform usampler2D uG; uniform sampler2D uTones; uniform float uSoft, uZoom, uLine; out vec4 o;
+uniform usampler2D uG; uniform sampler2D uTones; uniform float uSoft, uZoom, uLine, uEdge; out vec4 o;
 const vec3 L = vec3(-0.4971, 0.6779, 0.5423); const float NEAR = 0.06, GAP = 0.035;
 vec3 dirOf(uvec4 g) { vec2 a = (vec2(float(g.y & 65535u), float(g.y >> 16)) - 32768.0) / 32767.0; return vec3(a, sqrt(max(0.0, 1.0 - dot(a, a)))); }
 void main() {
@@ -137,7 +149,7 @@ void main() {
     }
     n = normalize(s);
   }
-  float d = dot(n, L), e = 0.045; int m = int(g.w & 255u);
+  float d = dot(n, L), e = uEdge; int m = int(g.w & 255u);
   vec4 lo = texelFetch(uTones, ivec2(0, m), 0), mid = texelFetch(uTones, ivec2(1, m), 0), hi = texelFetch(uTones, ivec2(2, m), 0), shine = texelFetch(uTones, ivec2(3, m), 0);
   float t = smoothstep(0.12 - e, 0.12 + e, d) + smoothstep(0.62 - e, 0.62 + e, d); if (cut > 0.0 && shine.a < 0.5) t = max(0.0, t - 1.0);
   c.rgb = t < 1.0 ? mix(lo.rgb, mid.rgb, t) : mix(mid.rgb, hi.rgb, t - 1.0);
@@ -145,7 +157,9 @@ void main() {
   c.rgb = mix(c.rgb, vec3(0.0275, 0.0314, 0.0549), float(g.w >> 24 & 15u) / 15.0);
   o = vec4(c.rgb, 1.0);
 }`;
-const F3 = HEAD + 'in vec2 vUv; uniform sampler2D uPic; out vec4 o; void main() { o = texture(uPic, vUv); }';
+const F3 = HEAD + 'in vec2 vUv; uniform sampler2D uPic; uniform int uBig; out vec4 o; void main() { o = uBig > 0 ? texelFetch(uPic, ivec2(gl_FragCoord.xy) / uBig, 0) : texture(uPic, vUv); }';
+
+export const SHADERS = { V1, F1, VS, FS, V2, F2, F3 }; // for the lab: its picture is drawn the same way
 
 // ---------- drawing ----------
 const canvas = typeof document === 'undefined' ? null : document.createElement('canvas');
@@ -208,18 +222,24 @@ function lightOf([x, , z]) {
   return new Float32Array([u[0] / R, v[0] / R, -d[0] / H, 0, u[1] / R, v[1] / R, -d[1] / H, 0, u[2] / R, v[2] / R, -d[2] / H, 0, o(u) / R, o(v) / R, -o(d) / H, 1]);
 }
 
-let now = null, asked = 0, loop = 0, quality = 1, slow = 0; // now: what is on the screen
+let now = null, asked = 0, loop = 0, quality = 1, slow = 0, look = LIVE.look; // now: what is on the screen
+export const setLook = (n) => { look = Math.max(0, Math.min(LIVE.grain.length - 1, Math.round(n) || 0)); if (now) now.dirty = true; return look; }; // for the lab
 function build(body, ex) {
   const tones = [...body.mats, ...ex.mats, ...FLOOR], pal = new Uint8Array(tones.length * 16);
   tones.forEach((t, i) => { for (let k = 0; k < 4; k++) pal.set([t[k * 3], t[k * 3 + 1], t[k * 3 + 2], k < 3 || t[12] ? 255 : 0], (i * 4 + k) * 4); });
   gl.bindTexture(gl.TEXTURE_2D, G.tones); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 4, tones.length, 0, gl.RGBA, gl.UNSIGNED_BYTE, pal);
   const g = [body.mats.length, body.forms, body.groups, body.limbs], more = [];
-  G.body ||= upload(body.mesh); G.meshes.forEach((m) => m.free()); G.meshes.clear();
+  if (G.body?.of !== body) { // the other body
+    G.body?.all.forEach((m) => m.free());
+    const flesh = (body.tubes || []).map((t) => { const n = (TUBES[t.shape].rings + 1) * TUBES[t.shape].seg, m = { pos: new Float32Array(n * 3), nor: new Int8Array(n * 4), info: new Uint16Array(n * 6), bone: null, tri: new Uint16Array(tubeFaces(t.shape).flat()) }; for (let i = 0; i < n; i++) m.info.set(t.info, i * 6); return { ...upload(m), unit: 1, one: 1, base: [0, 0, 0, 0], tube: t, pos: m.pos, nor: m.nor }; });
+    G.body = { of: body, all: [{ ...upload(body.mesh), unit: body.unit, one: 0, base: [0, 0, 0, 0] }, ...flesh] };
+  }
+  G.meshes.forEach((m) => m.free()); G.meshes.clear();
   const add = (m, o) => { const u = { ...upload(m), unit: 1, one: 0, base: g, ...o }; G.meshes.add(u); more.push(u); };
   if (ex.mesh.n) add(ex.mesh, { unit: ex.unit });
   if (ex.looseMeshes) { const [m, parts] = join(ex.looseMeshes); if (m.n) add(m, { unit: ex.unit, one: 1, parts }); }
   if (!ex.ground.own) add(floor(ex.ground), { one: 1, base: [body.mats.length + ex.mats.length, 0, 4000, 4000], floor: ex.ground });
-  return { draws: [{ ...G.body, unit: body.unit, one: 0, base: [0, 0, 0, 0] }, ...more], bones: new Float32Array(ex.bones * 12), light: lightOf(ex.at) };
+  return { draws: [...G.body.all, ...more], bones: new Float32Array(ex.bones * 12), light: lightOf(ex.at) };
 }
 // The bones between two key frames. A piece that jumps or hides (steps, rope) does not glide.
 function bonesAt(S, u) {
@@ -232,12 +252,24 @@ function bonesAt(S, u) {
   }
   return [a, f];
 }
+// The muscles between two bones follow them: their points are worked out again (js/flesh.js).
+function bend(S) {
+  const o = S.scene.bones, bone = (k, up = 0) => { const q = k * 12; return [o[q], o[q + 1], o[q + 2], 0, o[q + 4], o[q + 5], o[q + 6], 0, o[q + 8], o[q + 9], o[q + 10], 0, o[q + 3] - o[q + 4] * up, o[q + 7] - o[q + 5] * up, o[q + 11] - o[q + 6] * up, 1]; };
+  gl.bindVertexArray(null);
+  for (const m of S.scene.draws) if (m.tube) {
+    const { shape, side, a, up, b } = m.tube; let i = 0;
+    tubeAt(shape, side, bone(a, up), bone(b), (x, y, z, p, q, r) => { m.pos[i * 3] = x; m.pos[i * 3 + 1] = y; m.pos[i * 3 + 2] = z; m.nor[i * 4] = p * 127; m.nor[i * 4 + 1] = q * 127; m.nor[i * 4 + 2] = r * 127; i++; });
+    [m.pos, m.nor].forEach((data, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, m.bufs[k]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); });
+  }
+}
 function draw(S) {
   const { ex, body } = S, box = canvas.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1), cw = Math.max(2, Math.round(box.width * dpr)), ch = Math.max(2, Math.round(box.height * dpr));
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
-  const ss = Math.min(2, LIVE.pixels / Math.sqrt(cw * ch)) * quality, w = Math.round(cw * ss), h = Math.round(ch * ss); size(w, h);
-  const zoom = Math.min(w / S.fit[0], h / S.fit[1]), [frame, f] = bonesAt(S, (S.t / ex.seconds) * ex.n), view = viewOf(S.yaw, S.pitch, S.at), g = ex.ground;
+  const big = look ? Math.max(2, Math.round(LIVE.grain[look] * dpr)) : 0; // side of a drawn pixel, in pixels of the screen
+  const ss = big ? 1 / big : Math.min(2, LIVE.pixels / Math.sqrt(cw * ch)) * quality, w = Math.ceil(cw * ss), h = Math.ceil(ch * ss); size(w, h);
+  const zoom = Math.min(cw / S.fit[0], ch / S.fit[1]) * ss, [frame, f] = bonesAt(S, (S.t / ex.seconds) * ex.n), view = viewOf(S.yaw, S.pitch, S.at), g = ex.ground;
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.bones); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 3, ex.bones, 0, gl.RGBA, gl.FLOAT, S.scene.bones);
+  bend(S);
   const slide = g.slide ? (((g.slide[frame] + (g.slide[frame + 1] - g.slide[frame]) * f) % g.per) + g.per) % g.per : 0;
   const all = ({ u }) => { for (const m of S.scene.draws) {
     gl.uniform1f(u.uUnit, m.unit); gl.uniform1i(u.uOne, m.one); gl.uniform1f(u.uSlide, m.floor ? slide : 0); if (u.uBase) gl.uniform4i(u.uBase, ...m.base);
@@ -252,10 +284,10 @@ function draw(S) {
   gl.uniformMatrix4fv(u.uView, false, view); gl.uniformMatrix4fv(u.uLight, false, S.scene.light); gl.uniform3f(u.uScale, (2 * zoom) / w, (2 * zoom) / h, 1 / 12); all(G.see);
   gl.disable(gl.DEPTH_TEST); gl.bindVertexArray(G.empty);
   gl.bindFramebuffer(gl.FRAMEBUFFER, G.fbPic); gl.useProgram(G.shade.p); u = G.shade.u; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.seen); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tones);
-  gl.uniform1i(u.uG, 0); gl.uniform1i(u.uTones, 1); gl.uniform1f(u.uSoft, LIVE.melt * zoom); gl.uniform1f(u.uZoom, zoom); gl.uniform1f(u.uLine, Math.max(1, LIVE.line * zoom)); gl.drawArrays(gl.TRIANGLES, 0, 3);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cw, ch); gl.useProgram(G.last.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.pic); gl.uniform1i(G.last.u.uPic, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.uniform1i(u.uG, 0); gl.uniform1i(u.uTones, 1); gl.uniform1f(u.uSoft, LIVE.melt * zoom); gl.uniform1f(u.uZoom, zoom); gl.uniform1f(u.uEdge, big ? 0.001 : 0.045); gl.uniform1f(u.uLine, Math.max(1, LIVE.line * zoom)); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cw, ch); gl.useProgram(G.last.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.pic); gl.uniform1i(G.last.u.uPic, 0); gl.uniform1i(G.last.u.uBig, big); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
-export const liveNow = () => now && { ex: now.ex, set play(v) { now.play = v; }, set t(v) { now.t = v; }, set yaw(v) { now.yaw = v; }, set pitch(v) { now.pitch = v; }, get pitch() { return now.pitch; }, draw: () => draw(now) }; // for tests
+export const liveNow = () => now && { ex: now.ex, scene: now.scene, set play(v) { now.play = v; }, set t(v) { now.t = v; }, set yaw(v) { now.yaw = v; }, set pitch(v) { now.pitch = v; }, get pitch() { return now.pitch; }, draw: () => draw(now) }; // for tests
 // How much of the scene the card shows (meters): all of the body from every side, and the gear as long as the body stays big enough.
 function frameIt(S) {
   const { ex } = S, s = Math.sin(S.pitch), c = Math.cos(S.pitch), need = ([R, up, down]) => [2 * R, (up + down) * c + 1.6 * R * s], b = need(ex.body), g = need(ex.gear), far = LIVE.gear;
@@ -284,14 +316,15 @@ if (canvas) {
   canvas.addEventListener('webglcontextrestored', () => { const S = now; if (S) try { start(); S.scene = build(S.body, S.ex); S.dirty = true; } catch (e) { fail(S, e); } });
   let drag = null;
   canvas.addEventListener('pointerdown', (e) => { if (!now) return; drag = [e.clientX, e.clientY, now.yaw, now.pitch]; canvas.setPointerCapture(e.pointerId); });
-  canvas.addEventListener('pointermove', (e) => { if (!drag || !now) return; now.yaw = drag[2] - (e.clientX - drag[0]) * 0.011; now.pitch = Math.max(-0.05, Math.min(1.35, drag[3] + (e.clientY - drag[1]) * 0.008)); now.dirty = true; if (Math.abs(e.clientX - drag[0]) > 12) now.holder.classList.add('turned'); });
+  canvas.addEventListener('pointermove', (e) => { if (!drag || !now) return; now.yaw = drag[2] - (e.clientX - drag[0]) * 0.011; now.pitch = Math.max(0.06, Math.min(1.35, drag[3] + (e.clientY - drag[1]) * 0.008)); now.dirty = true; if (Math.abs(e.clientX - drag[0]) > 12) now.holder.classList.add('turned'); });
+  canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false }); // the page stays still while the figure turns
   for (const n of ['pointerup', 'pointercancel']) canvas.addEventListener(n, () => { drag = null; });
 }
 // Prepares what every exercise needs (the body, the programs, a first tiny picture), so the first tap has little left to do.
 export async function readyLive(id) {
   if (!canLive() || G || made || asked) return;
   try {
-    const [body, ex] = await Promise.all([open(BODY), open(id)]);
+    const [body, ex] = await openBoth(id);
     if (G || made || asked) return; // the user was faster
     compile(); await new Promise((r) => setTimeout(r, LIVE.wait));
     if (G || asked || document.hidden) return;
@@ -302,19 +335,19 @@ export async function readyLive(id) {
   } catch (e) { console.warn('Live 3D:', e); } // showLive tries again, and shows the picture if it still fails
 }
 // The finger is on an exercise: its file is opened during the tap.
-export const soonLive = (id) => { if (canLive()) open(id).catch(() => {}); };
+export const soonLive = (id) => { if (canLive()) openBoth(id).catch(() => {}); };
 // Shows an exercise in `holder`. failed: called when it cannot be drawn.
 export async function showLive(holder, id, { name, play = true, failed }) {
-  const turn = ++asked, keep = now?.id === id ? now : null; // the same page drawn again: same angle, same moment
+  const turn = ++asked, keep = now?.id === id && now.who === who ? now : null; // the same page drawn again: same angle, same moment
   canvas.setAttribute('aria-label', `${name}, live 3D demonstration. Drag to turn.`);
   if (keep) { keep.holder = holder; keep.failed = failed; keep.dirty = true; holder.append(canvas); return resume(); }
   now = null; holder.classList.add('loading');
-  const S = { id, holder, failed, play, t: 0, dirty: true };
+  const S = { id, who, holder, failed, play, t: 0, dirty: true };
   try {
-    [S.body, S.ex] = await Promise.all([open(BODY), open(id)]);
+    [S.body, S.ex] = await openBoth(id);
     if (turn !== asked || !holder.isConnected) return;
     if (!G) start();
     S.scene = build(S.body, S.ex); [S.yaw, S.pitch] = S.ex.cam; frameIt(S);
-    holder.classList.remove('loading'); holder.append(canvas); now = S; resume();
+    holder.classList.remove('loading'); holder.append(canvas); now = S; draw(S); resume();
   } catch (e) { if (turn === asked) fail(S, e); }
 }
