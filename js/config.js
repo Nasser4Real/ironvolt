@@ -95,6 +95,11 @@ export const KINDS = {
   stretch:  { name: 'Stretching', color: '#ffb13d', look: 'dashed' },
 };
 
+// The hard body weight skills. Held for a few seconds, or done for a few reps: see the schemes shorthold and fewreps.
+const LEVER = (s) => ['-tuck', '-advanced-tuck', '-one-leg', '-straddle', ''].map((x) => s + x);
+const SHORT_HOLDS = [...LEVER('front-lever'), ...LEVER('back-lever'), ...LEVER('human-flag'), 'planche-lean', 'planche-tuck', 'planche-advanced-tuck', 'planche-straddle', 'planche', 'handstand-hold', 'ring-support-hold', 'iron-cross', 'v-sit', 'elbow-lever'];
+const FEW_REPS = ['muscle-up', 'explosive-muscle-up', 'front-lever-to-muscle-up', 'one-arm-push-up', 'planche-push-up', 'archer-pull-up', 'typewriter-pull-up', 'one-arm-pull-up', 'front-lever-row', 'hefesto', 'skin-the-cat', 'korean-dip'];
+
 // The studies behind the numbers marked [1] to [9] are in RESEARCH.md.
 export const TUNING = {
   splitBars: ['back', 'shoulders', 'arms', 'legs'], // groups shown as their own muscles in the plan of the day. Muscles marked `helper` only when they are the main one
@@ -194,6 +199,9 @@ export const TUNING = {
   // Any of: category, xp (extra multiplier), scheme, stepKg, stepLb, muscles, traits, curve
   exercises: {
     'negative-pull-up':      { scheme: 'slow' }, 'negative-dip': { scheme: 'slow' }, 'dragon-flag-negative': { scheme: 'slow' }, 'wall-walk': { scheme: 'slow' },
+    'negative-muscle-up': { scheme: 'slow' }, 'front-lever-negative': { scheme: 'slow' }, 'back-lever-negative': { scheme: 'slow' }, 'nordic-curl-negative': { scheme: 'slow' },
+    // The hard skills: a few seconds or a few reps, with long rests (the lists are above TUNING).
+    ...Object.fromEntries(SHORT_HOLDS.map((id) => [id, { scheme: 'shorthold' }])), ...Object.fromEntries(FEW_REPS.map((id) => [id, { scheme: 'fewreps' }])),
     // Example: 'bench-press': { xp: 1.1, muscles: { chest: 1, arms: 0.4, shoulders: 0.4 } },
     'side-plank':            { scheme: 'hold' },
     'bulgarian-split-squat': { scheme: 'highrep' },
@@ -223,6 +231,9 @@ export const TUNING = {
     burn:       { name: 'Burn',       unit: 'reps', sets: 3, min: 15, max: 20, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
     endurance:  { name: 'Endurance',  unit: 'reps', sets: 2, min: 20, max: 30, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
     slow:       { name: 'Slow reps',  unit: 'reps', sets: 3, min: 3,  max: 5,  rest: 120, fits: ['body'], more: true }, // negatives: only the way down, in 3 to 5 s
+    // The hard body weight skills (front lever, planche, muscle-up...). Their own goals are in TREE: there the next step is offered.
+    shorthold:  { name: 'Short hold', unit: 'sec',  sets: 4, min: 5,  max: 20, rest: 120, add: 2, fits: ['hold'], more: true },
+    fewreps:    { name: 'Few reps',   unit: 'reps', sets: 4, min: 2,  max: 8,  rest: 150, fits: ['body'], more: true },
     // Set by a program for one exercise (its own min and max): any other range, or one exact number of reps (min = max).
     // Exact: when every set gets all its reps, the weight goes up. AMRAP: as many reps as you can, at least min (open: no top).
     range:      { name: 'Range',      unit: 'reps', sets: 3, min: 8,  max: 12, rest: 90,  fits: ['weight', 'assist', 'body'], own: true },
@@ -264,7 +275,7 @@ export const TUNING = {
     'muscle-up': { name: 'Muscle-up', unit: 'reps', sets: 3, start: 3, base: ['pull-up'], steps: [['pull-up', 'Pull-up', 10], ['chest-to-bar-pull-up', 'Chest to bar', 8], ['negative-muscle-up', 'Negative', 5], ['muscle-up', 'Full', 8]] },
     handstand: { name: 'Handstand push-up', unit: 'reps', sets: 3, start: 5, steps: [['pike-push-up', 'Pike', 10], ['feet-elevated-pike-push-up', 'Feet up', 10], ['wall-handstand-push-up', 'Against a wall', 8], ['handstand-push-up', 'Free', 8]] },
     'one-arm-push-up': { name: 'One-arm push-up', unit: 'reps', sets: 3, start: 5, base: ['push-up'], steps: [['push-up', 'Push-up', 15], ['archer-push-up', 'Archer', 8], ['one-arm-push-up', 'One arm', 8]] },
-    pistol: { name: 'Pistol squat', unit: 'reps', sets: 3, start: 5, base: ['bodyweight-squat'], steps: [['bodyweight-squat', 'Squat', 20], ['assisted-pistol-squat', 'Assisted', 8], ['pistol-squat', 'Full', 8]] },
+    pistol: { name: 'Pistol squat', unit: 'reps', sets: 3, start: 5, base: ['bodyweight-squat', 'bodyweight-split-squat', 'chair-step-up', 'couch-bulgarian-split-squat', 'step-down'], steps: [['bodyweight-squat', 'Squat', 20], ['bodyweight-split-squat', 'Split squat', 12], ['chair-step-up', 'Step-up', 12], ['couch-bulgarian-split-squat', 'Bulgarian', 8], ['step-down', 'Step-down', 10], ['single-leg-box-squat', 'To a box', 8], ['assisted-pistol-squat', 'Assisted', 8], ['pistol-squat', 'Full', 8]] },
     'dragon-flag': { name: 'Dragon flag', unit: 'reps', sets: 3, start: 4, steps: [['dragon-flag-tuck', 'Tuck', 8], ['dragon-flag-advanced-tuck', 'Advanced tuck', 8], ['dragon-flag-one-leg', 'One leg', 8], ['dragon-flag-straddle', 'Straddle', 8], ['dragon-flag-negative', 'Negative', 5], ['dragon-flag', 'Full', 8]] },
   },
   // The ready-made programs (programs.js): parts of a set, warm-ups and rounding.

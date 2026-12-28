@@ -158,7 +158,7 @@ export function createEngine(overrides = {}, custom = []) {
     const R = T.growth.reps, L = T.strength.load, can = possible(e, set, ref, bw);
     if (e.type === 'cardio') return { muscle: 1, force: 1 };
     const light = (n, most) => (n > most ? most / n : 1); // too easy to build much muscle
-    if (e.type === 'hold' || e.type === 'carry') return { muscle: clamp((set.s || 0) / Math.max(T.schemes.hold.min, can * R.holdShare), 0, 1) * light(can, R.mostSec), force: 1 };
+    if (e.type === 'hold' || e.type === 'carry') return { muscle: clamp((set.s || 0) / Math.max(Math.min(T.schemes.hold.min, T.schemes[e.scheme]?.min || Infinity), can * R.holdShare), 0, 1) * light(can, R.mostSec), force: 1 };
     const load = (set.w || 0) + bodyLoad(e, bw), part = e.type === 'weight' && load > 0 && ref > 0 ? load / ref : 1 / (1 + can / 30);
     return { muscle: clamp((set.r || 0) / Math.max(R.floor, can - R.spare), 0, 1) * light(can, R.most), force: set.r > 0 ? clamp(L.value + (part - L.at) * L.slope, 0, 1) : 0 };
   }

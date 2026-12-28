@@ -31,27 +31,27 @@ export const TAGS = {
   // parts to stretch
   stretchup: ['Upper body', 'area'], stretchback: ['Back & spine', 'area'], stretchhips: ['Hips', 'area'], stretchlegs: ['Legs', 'area'],
   // equipment
-  barbell: ['Barbell', 'gear', 'bar'], dumbbell: ['Dumbbell', 'gear'], machine: ['Machine', 'gear'], smith: ['Smith machine', 'gear'], cable: ['Cable', 'gear'], kettlebell: ['Kettlebell', 'gear'], bodyweight: ['Bodyweight', 'gear', 'calisthenics'], band: ['Band', 'gear', 'elastic'], plate: ['Plate', 'gear'], treadmill: ['Treadmill', 'gear'], cardiomachine: ['Cardio machine', 'gear', 'gym'],
+  barbell: ['Barbell', 'gear', 'bar'], dumbbell: ['Dumbbell', 'gear'], machine: ['Machine', 'gear'], smith: ['Smith machine', 'gear'], cable: ['Cable', 'gear'], kettlebell: ['Kettlebell', 'gear'], bodyweight: ['Bodyweight', 'gear', 'calisthenics'], band: ['Band', 'gear', 'elastic'], plate: ['Plate', 'gear'], home: ['At home', 'gear', 'house household'], treadmill: ['Treadmill', 'gear'], cardiomachine: ['Cardio machine', 'gear', 'gym'],
   // style
   compound: ['Compound', 'joint', 'multi joint'], isolation: ['Isolation', 'joint', 'single joint'], oneside: ['One side', 'side', 'unilateral single leg arm'],
   explosive: ['Explosive', 'power', 'plyometric'], lowimpact: ['Low impact', 'impact', 'easy joints'], fullbody: ['Full body', 'full'], hold: ['Hold', 'hold', 'isometric static'], moving: ['Dynamic', 'hold', 'active'],
 };
 
 // ---- CATEGORIES ---- in the order of the buttons, each with the tags that open under it.
-const GENERAL = 'barbell dumbbell machine cable bodyweight kettlebell band | compound isolation | oneside';
+const GENERAL = 'barbell dumbbell machine cable bodyweight kettlebell band home | compound isolation | oneside';
 const CATS = {
-  chest: 'upperchest midchest | bench fly pushup dips | barbell dumbbell machine smith cable bodyweight | compound isolation | triceps',
-  back: 'lats midback lowerback | row pullup pulldown pullover deadlifts | barbell dumbbell machine cable bodyweight band | oneside | biceps',
-  delts: 'frontdelt sidedelt reardelt rotatorcuff | overhead raise uprightrow pushup | barbell dumbbell machine cable bodyweight band | compound isolation',
-  biceps: 'bicepslong bicepsshort | hammer pullup row | barbell dumbbell machine cable bodyweight | isolation compound',
-  triceps: 'tricepslong tricepsside | pushdown extension dips bench pushup | barbell dumbbell machine cable bodyweight | isolation compound',
-  quads: 'squats lunge legpress | barbell dumbbell machine smith bodyweight band | compound isolation | oneside | explosive | glutes',
-  hamstrings: 'hinge deadlifts legcurl | barbell dumbbell machine kettlebell bodyweight | compound isolation | oneside | stretching',
-  glutes: 'hipthrust abduction kickback squats lunge hinge | barbell dumbbell machine cable bodyweight band | compound isolation | oneside',
+  chest: 'upperchest midchest | bench fly pushup dips | barbell dumbbell machine smith cable bodyweight band home | compound isolation | triceps',
+  back: 'lats midback lowerback | row pullup pulldown pullover deadlifts | barbell dumbbell machine cable bodyweight band home | oneside | biceps',
+  delts: 'frontdelt sidedelt reardelt rotatorcuff | overhead raise uprightrow pushup | barbell dumbbell machine cable bodyweight band home | compound isolation',
+  biceps: 'bicepslong bicepsshort | hammer pullup row | barbell dumbbell machine cable bodyweight band home | isolation compound',
+  triceps: 'tricepslong tricepsside | pushdown extension dips bench pushup | barbell dumbbell machine cable bodyweight band home | isolation compound',
+  quads: 'squats lunge legpress | barbell dumbbell machine smith bodyweight band home | compound isolation | oneside | explosive | glutes',
+  hamstrings: 'hinge deadlifts legcurl | barbell dumbbell machine kettlebell bodyweight band home | compound isolation | oneside | stretching',
+  glutes: 'hipthrust abduction kickback squats lunge hinge | barbell dumbbell machine cable bodyweight band home | compound isolation | oneside',
   calves: 'calf shins | calfraise jumps | machine bodyweight',
   abs: 'lowerabs obliques | crunches legraise planks rotation | cable bodyweight band | hold',
   forearms: 'grip wrists hammer row pullup | barbell dumbbell cable bodyweight | hold',
-  traps: 'uppertraps neck | shrugs uprightrow | barbell dumbbell cable plate',
+  traps: 'uppertraps neck | shrugs uprightrow | barbell dumbbell cable plate band home',
   adductors: 'squats lunge | machine cable bodyweight | isolation compound | oneside',
   powerlifting: 'bench squats deadlifts',
   conditioning: 'run walk cycle stairs rowerg jumps footwork sleds carry | treadmill cardiomachine bodyweight dumbbell kettlebell | lowimpact | explosive | fullbody',
@@ -67,7 +67,7 @@ export const AREA_CATS = { chest: ['chest'], back: ['back', 'traps'], shoulders:
 // ---- RULES ---- [tag, weight, exercises (a pattern on their id)]. A later rule replaces an earlier one. 0 takes the tag off.
 const PART_TAGS = { chest: 'chest', frontdelt: 'delts frontdelt', sidedelt: 'delts sidedelt', reardelt: 'delts reardelt', rotatorcuff: 'delts rotatorcuff', uppertraps: 'traps uppertraps', lowertraps: 'back midback', lats: 'back lats', teresmajor: 'back lats', lowerback: 'back lowerback',
   biceps: 'biceps', triceps: 'triceps', brachioradialis: 'forearms', forearms: 'forearms', abs: 'abs', obliques: 'abs obliques', glutes: 'glutes', quads: 'quads', hamstrings: 'hamstrings', adductors: 'adductors', calves: 'calves calf' };
-const GEAR_TAGS = { Barbell: 'barbell', Dumbbell: 'dumbbell', Machine: 'machine', Cable: 'cable', Kettlebell: 'kettlebell', 'Resistance Band': 'band', Plate: 'plate', Cardio: 'cardiomachine' };
+const GEAR_TAGS = { Barbell: 'barbell', Dumbbell: 'dumbbell', Machine: 'machine', Cable: 'cable', Kettlebell: 'kettlebell', 'Resistance Band': 'band', 'Pull-up Bar + Band': 'band', 'Home Weight': 'home', Plate: 'plate', Cardio: 'cardiomachine' };
 const FREE = ['Bodyweight', 'Wall', 'Doorway', 'Towel', 'Chair', 'Box', 'Bench', 'Pull-up Bar', 'Stability Ball']; // equipment that still means body weight
 const RULES = [
   // equipment
@@ -119,6 +119,13 @@ const RULES = [
   ['hold', 0, /mountain|flutter|crab-walk/],
   // one arm or one leg at a time
   ['oneside', 2, /single-(leg|arm)|one-arm|lunge|split-squat|step-up|step-down|pistol|shrimp|skater-squat|concentration|meadows|copenhagen|kickback|donkey-kick|hydrant|clamshell|side-lying|airplane|standing-hip|cossack|side-plank/], ['oneside', 0, /stair|^tricep-kickback/], ['oneside', 2, /^suitcase/],
+  // calisthenics skills, bands and home gear (after the general rules: they correct them)
+  ['bodyweight', 2, /^banded-assisted/], ['home', 2, /^(couch|chair|table|towel|doorway|bottle-pack|backpack)-|towel-hamstring/], ['home', 0, /towel-pull-up/],
+  ['bench', 2, /^(larsen|spoto)-press$/], ['powerlifting', 1, /^(paused-bench|larsen|spoto)/], ['upperchest', 1, /^(paused-bench|larsen|spoto)/],
+  ['pullup', 2, /muscle-up$/], ['pullup', 1, /hefesto|front-lever-row/], ['dips', 1, /muscle-up$/], ['jumps', 0, /muscle-up/], ['pushdown tricepsside', 2, /^banded-(neutral-)?pushdown$/], ['extension tricepslong', 2, /overhead-extension$/],
+  ['legcurl', 2, /nordic-curl/], ['rotation legraise lowerabs', 2, /windshield/], ['grip', 1, /german-hang/], ['stretching stretchup', 1, /german-hang|skin-the-cat/], ['oneside', 2, /suitcase|side-bend|human-flag/],
+  ['compound', 0, /^banded-(fly|low-to|lateral-raise|front-raise|rear-delt|straight|lat-prayer|shrug|curl|hammer|pushdown|neutral|overhead|triceps|crunch|pallof|half|standing-hip)/],
+  ['isolation', 2, /^banded-(fly|low-to|lateral-raise|front-raise|rear-delt|straight|lat-prayer|shrug|curl|hammer|pushdown|neutral|overhead|triceps|crunch|pallof|half|standing-hip)/],
 ];
 
 // ---- POPULARITY ---- 0 to 100, to order the exercises that fit equally well.
@@ -176,7 +183,17 @@ const GUESSED = `
   towel-pull-up 20, sled-pull-hip-drive 20, seal-jack 20, crab-walk 20, cable-pallof-hold 20, towel-row 18, banded-dead-bug 18, cable-triceps-kickback 40, overhead-triceps-stretch 39, wrist-curl-barbell 38, incline-hammer-curl 37,
   farmer-carry-kettlebell 36, zottman-curl 34, suitcase-carry 34, farmer-carry-trap-bar 30, wrist-extension-barbell 28, suitcase-carry-kettlebell 28, l-sit-hold-hanging 28,
   dumbbell-face-pull 26, dragon-flag-tuck 26, bent-over-dumbbell-face-pull 24, dragon-flag-negative 24, wrist-curl-kettlebell 22, l-sit-kicks 22, dragon-flag-advanced-tuck 22,
-  wrist-extension-kettlebell 20, l-sit-kicks-hanging 20, l-sit-knee-kicks 20, l-sit-knee-kicks-hanging 20, dragon-flag-one-leg 20, dragon-flag-straddle 20, wall-handstand 34, negative-dip 30, bottle-pack-rear-delt-raise 22`;
+  wrist-extension-kettlebell 20, l-sit-kicks-hanging 20, l-sit-knee-kicks 20, l-sit-knee-kicks-hanging 20, dragon-flag-one-leg 20, dragon-flag-straddle 20, wall-handstand 34, negative-dip 30, bottle-pack-rear-delt-raise 22,
+  muscle-up 49, paused-bench-press 44, larsen-press 34, spoto-press 34, chest-to-bar-pull-up 36, negative-muscle-up 26, one-arm-push-up 42,
+  front-lever-tuck 32, front-lever-advanced-tuck 28, front-lever-one-leg 24, front-lever-straddle 24, front-lever 38, front-lever-negative 26, front-lever-row 24, planche-lean 32, planche-tuck 30, planche-advanced-tuck 26, planche-straddle 24, planche 38, planche-push-up 24,
+  back-lever-tuck 26, back-lever-advanced-tuck 24, back-lever-one-leg 21, back-lever-straddle 21, back-lever 30, back-lever-negative 22, german-hang 24, skin-the-cat 28, human-flag-tuck 24, human-flag-advanced-tuck 22, human-flag-one-leg 20, human-flag-straddle 20, human-flag 32,
+  ring-support-hold 28, iron-cross 26, v-sit 24, elbow-lever 24, handstand-hold 38, weighted-pistol-squat 28, explosive-muscle-up 24, front-lever-to-muscle-up 20, korean-dip 22, hefesto 20, archer-pull-up 34, typewriter-pull-up 26, one-arm-pull-up 34, windshield-wiper 30,
+  banded-fly 30, banded-low-to-high-fly 24, banded-lateral-raise 36, banded-front-raise 28, banded-rear-delt-fly 30, banded-upright-row 26, banded-close-grip-lat-pulldown 26, banded-wide-grip-lat-pulldown 26, banded-straight-arm-pulldown 30, banded-lat-prayer 24, banded-single-arm-row 30,
+  banded-shrug 24, banded-curl 38, banded-hammer-curl 32, banded-pushdown 36, banded-neutral-pushdown 28, banded-overhead-extension 30, banded-triceps-kickback 26, banded-crunch 26, banded-half-kneeling-pallof-press 24, banded-pull-through 28, banded-standing-hip-adduction 24, banded-pallof-hold 20,
+  banded-assisted-pull-up 42, banded-assisted-chin-up 36, banded-assisted-dip 34, weighted-single-leg-calf-raise 36, close-grip-inverted-row 32, feet-elevated-inverted-row 32, table-row 28,
+  couch-bulgarian-split-squat 36, chair-step-up 32, couch-hip-thrust 32, bodyweight-split-squat 38, bodyweight-reverse-lunge 38, bodyweight-walking-lunge 38, single-leg-towel-hamstring-curl 22, partial-nordic-curl 22, nordic-curl-negative 28, banded-nordic-curl 24,
+  bottle-pack-lateral-raise 26, bottle-pack-front-raise 22, bottle-pack-upright-row 20, bottle-pack-bent-over-row 24, bottle-pack-one-arm-row 26, bottle-pack-shrug 22, bottle-pack-side-bend 20, bottle-pack-farmer-carry 24, bottle-pack-suitcase-carry 22,
+  backpack-goblet-squat 32, backpack-sumo-squat 24, backpack-romanian-deadlift 28, backpack-pullover 22, backpack-floor-press 26, backpack-overhead-press 26, backpack-curl 28, backpack-hammer-curl 24, backpack-overhead-extension 24`;
 const read = (s) => s.trim().split(/,\s*/).map((x) => x.split(/\s+/)).map(([id, n]) => [id, +n]);
 export const POPULAR = Object.fromEntries([...read(LOGGED), ...read(GUESSED)]);
 // The user's own exercises come first among those that fit equally well.
