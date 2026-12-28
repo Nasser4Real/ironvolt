@@ -193,6 +193,7 @@ export const TUNING = {
   // ---- FINE-TUNING OF SINGLE EXERCISES ---------------------------------------------
   // Any of: category, xp (extra multiplier), scheme, stepKg, stepLb, muscles, traits, curve
   exercises: {
+    'negative-pull-up':      { scheme: 'slow' }, 'negative-dip': { scheme: 'slow' }, 'dragon-flag-negative': { scheme: 'slow' }, 'wall-walk': { scheme: 'slow' },
     // Example: 'bench-press': { xp: 1.1, muscles: { chest: 1, arms: 0.4, shoulders: 0.4 } },
     'side-plank':            { scheme: 'hold' },
     'bulgarian-split-squat': { scheme: 'highrep' },
@@ -213,6 +214,7 @@ export const TUNING = {
     hold:       { name: 'Hold',       unit: 'sec',  sets: 3, min: 20, max: 60, rest: 60,  add: 5, fits: ['hold', 'carry'] },
     stretch:    { name: 'Stretch',    unit: 'sec',  sets: 2, min: 30, max: 60, rest: 15,  add: 5, fits: ['hold'] },
     steady:     { name: 'Steady',     unit: 'min',  sets: 1, min: 15, max: 45, rest: 0,   add: 2, fits: ['cardio'] },
+    maxstrength: { name: 'Max strength', unit: 'reps', sets: 5, min: 2, max: 4, rest: 240, fits: ['weight', 'assist'], more: true },
     // More rep ranges, used by the ready-made programs (programs.js). Same rule as Heavy and High-rep.
     low:        { name: 'Low-rep',    unit: 'reps', sets: 3, min: 6,  max: 8,  rest: 150, fits: ['weight', 'assist', 'body'], more: true },
     mid:        { name: 'Mid-rep',    unit: 'reps', sets: 3, min: 8,  max: 10, rest: 120, fits: ['weight', 'assist', 'body'], more: true },
@@ -220,6 +222,7 @@ export const TUNING = {
     pump:       { name: 'Pump',       unit: 'reps', sets: 3, min: 12, max: 15, rest: 75,  fits: ['weight', 'assist', 'body'], more: true },
     burn:       { name: 'Burn',       unit: 'reps', sets: 3, min: 15, max: 20, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
     endurance:  { name: 'Endurance',  unit: 'reps', sets: 2, min: 20, max: 30, rest: 60,  fits: ['weight', 'assist', 'body'], more: true },
+    slow:       { name: 'Slow reps',  unit: 'reps', sets: 3, min: 3,  max: 5,  rest: 120, fits: ['body'], more: true }, // negatives: only the way down, in 3 to 5 s
     // Set by a program for one exercise (its own min and max): any other range, or one exact number of reps (min = max).
     // Exact: when every set gets all its reps, the weight goes up. AMRAP: as many reps as you can, at least min (open: no top).
     range:      { name: 'Range',      unit: 'reps', sets: 3, min: 8,  max: 12, rest: 90,  fits: ['weight', 'assist', 'body'], own: true },
@@ -242,15 +245,28 @@ export const TUNING = {
       days: [[[5, 0.65], [5, 0.75], [5, 0.85]], [[3, 0.7], [3, 0.8], [3, 0.9]], [[5, 0.75], [3, 0.85], [1, 0.95]]], // [reps, share] of each set. The last one: as many as you can
       add: { kg: { upper: 2.5, lower: 5 }, lb: { upper: 5, lower: 10 } } }, // more weight each cycle
   },
-  // ---- HARDER VERSIONS of body weight exercises, offered at the top of the rep range ------------
-  ladders: [
-    ['wall-push-up', 'knee-push-up', 'incline-push-up', 'push-up', 'decline-push-up', 'archer-push-up', 'weighted-push-up'],
-    ['negative-pull-up', 'assisted-pull-up', 'pull-up', 'weighted-pull-up'],
-    ['assisted-chin-up', 'chin-up', 'weighted-chin-up'],
-    ['bodyweight-squat', 'forward-lunge', 'assisted-pistol-squat', 'pistol-squat'],
-    ['pike-push-up', 'feet-elevated-pike-push-up', 'wall-handstand-push-up', 'handstand-push-up'],
-    ['bench-dip', 'assisted-dip', 'dip', 'weighted-dip'],
-  ],
+  // ---- THE NEXT STEP of the skill tree (TREE, at the end of this file) ----------------------------
+  // Offered when every set of the last workout reaches the goal of the tree.
+  offer: {
+    again: { reps: 3, sec: 15 }, // after "Not now": asked again with this much more in every set
+    help: 0.1,                   // assisted machine: the goal counts from this little help (share of the body weight)
+  },
+  // ---- BODY WEIGHT SKILLS, from the easiest variant to the hardest -----------------------------
+  // The variant follows what the person can already do (entered in Past lifts), never the experience: a Noob with a full planche
+  // trains the full planche, a Hacker without one starts with the lean. No weight goes up here: the hold gets longer (sec) or the
+  // reps go up, and when every set reaches the goal of the variant, the next one starts.
+  // steps: [exercise, name, goal of each set]. base: also a normal exercise of the plans, so it is never swapped for the skill.
+  // The goals are a careful middle of what coaches give (10 to 30 s for the holds): there is no study on them.
+  variantShare: 0.7, // each set at this share of the best hold or the best reps: every set stays clean
+  variants: {
+    'front-lever': { name: 'Front lever', unit: 'sec', sets: 4, start: 6, steps: [['front-lever-tuck', 'Tuck', 20], ['front-lever-advanced-tuck', 'Advanced tuck', 15], ['front-lever-one-leg', 'One leg', 12], ['front-lever-straddle', 'Straddle', 10], ['front-lever', 'Full', 10]] },
+    planche: { name: 'Planche', unit: 'sec', sets: 4, start: 6, steps: [['planche-lean', 'Lean', 30], ['planche-tuck', 'Tuck', 20], ['planche-advanced-tuck', 'Advanced tuck', 15], ['planche-straddle', 'Straddle', 10], ['planche', 'Full', 10]] },
+    'muscle-up': { name: 'Muscle-up', unit: 'reps', sets: 3, start: 3, base: ['pull-up'], steps: [['pull-up', 'Pull-up', 10], ['chest-to-bar-pull-up', 'Chest to bar', 8], ['negative-muscle-up', 'Negative', 5], ['muscle-up', 'Full', 8]] },
+    handstand: { name: 'Handstand push-up', unit: 'reps', sets: 3, start: 5, steps: [['pike-push-up', 'Pike', 10], ['feet-elevated-pike-push-up', 'Feet up', 10], ['wall-handstand-push-up', 'Against a wall', 8], ['handstand-push-up', 'Free', 8]] },
+    'one-arm-push-up': { name: 'One-arm push-up', unit: 'reps', sets: 3, start: 5, base: ['push-up'], steps: [['push-up', 'Push-up', 15], ['archer-push-up', 'Archer', 8], ['one-arm-push-up', 'One arm', 8]] },
+    pistol: { name: 'Pistol squat', unit: 'reps', sets: 3, start: 5, base: ['bodyweight-squat'], steps: [['bodyweight-squat', 'Squat', 20], ['assisted-pistol-squat', 'Assisted', 8], ['pistol-squat', 'Full', 8]] },
+    'dragon-flag': { name: 'Dragon flag', unit: 'reps', sets: 3, start: 4, steps: [['dragon-flag-tuck', 'Tuck', 8], ['dragon-flag-advanced-tuck', 'Advanced tuck', 8], ['dragon-flag-one-leg', 'One leg', 8], ['dragon-flag-straddle', 'Straddle', 8], ['dragon-flag-negative', 'Negative', 5], ['dragon-flag', 'Full', 8]] },
+  },
   // The ready-made programs (programs.js): parts of a set, warm-ups and rounding.
   rx: {
     round: { kg: 2.5, lb: 5 },          // weights from a share of a one-rep max, rounded like the sheet (MROUND)
@@ -269,10 +285,10 @@ export const TUNING = {
     e1rmMaxReps: 20,       // sets above this count as this many reps in the one-rep-max estimate
     familyMargin: [1, 0.9, 0.85], // first weight taken from another exercise (families.js): 0, 1, 2+ rough steps
   },
-  // First weight of an exercise, as a share of body weight, for a man of level Pro. Careful on purpose: the app adds weight quickly.
+  // First weight of an exercise, as a share of body weight, for an Intermediate man. Careful on purpose: the app adds weight quickly.
   // lifts: one exercise (dumbbells: weight of one hand). categories: all the others.
   start: {
-    level: { noob: 0.6, pro: 1, hacker: 1.6 },
+    level: { noob: 0.6, inter: 1, pro: 1.3, hacker: 1.6 },
     woman: { chest: 0.6, back: 0.65, shoulders: 0.6, arms: 0.6, legs: 0.75, core: 0.75 },
     highrep: 0.75, oneDumbbell: 0.4, bar: { kg: 20, lb: 45 },
     categories: { power_lower: 0.5, power_upper: 0.35, accessory: 0.2, isolation: 0.1, balance: 0.2 },
@@ -433,11 +449,11 @@ export const STARTER_PLAN = ['r-ppl', 'r-run']; // splits followed on the first 
 
 // Goals on the first launch, and the split suggested for 1 to 6 days a week.
 // type: lift | body | cardio | stretch. Two goals of different types share the days.
-// runs: adds running, from this number of days. half: running takes half of the days instead of a third.
+// noob: other splits for a Noob. runs: adds running, from this number of days. half: running takes half of the days instead of a third.
 const SPLIT_FOR = { strength: ['r-full', 'r-full', 'r-full', 'r-ul', 'r-ppl', 'r-ppl'] };
 export const GOALS = {
   strength:     { name: 'Strength',     icon: 'weight', type: 'lift', splits: SPLIT_FOR.strength },
-  bodybuilding: { name: 'Bodybuilding', icon: 'arm',    type: 'lift', splits: ['r-full', 'r-full', 'r-ppl', 'r-bb', 'r-bb', 'r-bb'], highrep: true },
+  bodybuilding: { name: 'Bodybuilding', icon: 'arm',    type: 'lift', splits: ['r-full', 'r-full', 'r-ppl', 'r-bb', 'r-bb', 'r-bb'], noob: ['r-full', 'r-full', 'r-full', 'r-bb', 'r-bb', 'r-bb'], highrep: true },
   powerlifting: { name: 'Powerlifting', icon: 'trophy', type: 'lift', splits: ['r-full', 'r-full', 'r-pl', 'r-pl', 'r-pl', 'r-pl'], first: true },
   calisthenics: { name: 'Calisthenics', icon: 'ring',   type: 'body', splits: ['r-cali'] },
   cardio:       { name: 'Cardio',       icon: 'run',    type: 'cardio', splits: ['r-run'] },
@@ -446,33 +462,150 @@ export const GOALS = {
   fitness:      { name: 'Stay fit',     icon: 'shield', type: 'lift', splits: SPLIT_FOR.strength, runs: 3 },
 };
 export const MAX_GOALS = 2;
+// The goals each ready-made split serves, the best one first: used by Find a plan. The programs have theirs in programs.js.
+export const SPLIT_GOALS = {
+  'r-ppl': ['bodybuilding', 'strength', 'fitness', 'weight'], 'r-ul': ['strength', 'bodybuilding', 'fitness', 'weight'], 'r-full': ['strength', 'fitness', 'weight'],
+  'r-pl': ['powerlifting', 'strength'], 'r-bb': ['bodybuilding'], 'r-cali': ['calisthenics'], 'r-home': ['fitness', 'weight', 'calisthenics'], 'r-run': ['cardio', 'weight', 'fitness'], 'r-mob': ['flexibility'],
+};
 
-// Experience: changes the number of sets and the first weights (TUNING.start).
+// Experience: chooses the version of the ready-made splits (levels.js) and the first weights (TUNING.start).
+// The years and the lifts (one-rep max / body weight) follow the levels of Jeff Nippard, "How Strong Should You Be? (Noob To Freak)":
+// Noob = his Noob and Beginner, Pro = his Advanced, Hacker = his Elite. lifts: [squat, bench, deadlift] for a man, then for a woman.
 export const EXPERIENCE = {
-  noob:   { name: 'Noob',   text: 'New to this',    sets: -1 },
-  pro:    { name: 'Pro',    text: 'Trains often',   sets: 0 },
-  hacker: { name: 'Hacker', text: 'Years of it',    sets: 1, firstOnly: 2 }, // one more set on the first 2 exercises
+  noob:   { name: 'Noob', text: '0–2 years', about: 'You add weight or reps almost every workout.', lifts: { m: ['up to 1.25', 'up to 1', 'up to 1.5'], f: ['up to 1', 'up to 0.5', 'up to 1'] } },
+  inter:  { name: 'Intermediate', text: '2–5 years', about: 'Progress is slower: heavy days and lighter days.', lifts: { m: ['1.25–1.75', '1–1.5', '1.5–2.25'], f: ['1–1.5', '0.5–0.75', '1.25–1.75'] } },
+  pro:    { name: 'Pro', text: '5+ years', about: 'Small records, months apart. A lot of sets, very heavy main lifts.', lifts: { m: ['1.75–2.5', '1.5–2', '2.25–3'], f: ['1.5–1.75', '0.75–1', '1.75–2.25'] } },
+  hacker: { name: 'Hacker', text: 'Elite', about: 'As strong as most people can ever get. The most sets, for years already.', lifts: { m: ['2.5–3', '2–2.25', '3–3.5'], f: ['1.75–2.25', '1–1.25', '2.25–3'] } },
 };
 // Equipment. A full gym includes the two others. Nothing selected = body weight only.
 export const GEAR = {
   gym:       { name: 'Full gym',           text: 'Barbells, machines, cables', icon: 'gym' },
   dumbbells: { name: 'Dumbbells',          text: 'At home or anywhere',        icon: 'weight' },
   bars:      { name: 'Calisthenics park',  text: 'Pull-up and dip bars',       icon: 'bars' },
+  band:      { name: 'Band',               text: 'Tied to a bar or a post, or under your feet', icon: 'band' },
 };
 // Exercises that need a pull-up or dip bar. The rest follows the equipment column of the exercise table.
-export const NEEDS_BARS = ['pull-up', 'weighted-pull-up', 'chin-up', 'weighted-chin-up', 'neutral-grip-pull-up', 'dip', 'chest-dip', 'weighted-dip', 'hanging-leg-raise', 'inverted-row', 'towel-pull-up', 'ring-dip'];
+export const NEEDS_GYM = ['nordic-hamstring-curl', 'ab-wheel', 'back-extension', 'glute-focused-back-extension']; // body weight, but on a machine or a wheel
+export const NEEDS_BARS = ['pull-up', 'weighted-pull-up', 'chin-up', 'weighted-chin-up', 'neutral-grip-pull-up', 'dip', 'negative-dip', 'chest-dip', 'weighted-dip', 'hanging-leg-raise', 'inverted-row', 'towel-pull-up', 'ring-dip'];
+// Each cable exercise and the same movement with a band (the other ones are in the lab, lab/auto.js, until their pictures are in the app).
+export const BAND_OF = {
+  'face-pull': 'banded-face-pull', 'cable-external-rotation': 'banded-external-rotation', 'seated-row': 'banded-row', 'lat-pulldown': 'banded-lat-pulldown', 'pallof-press': 'banded-pallof-press', 'cable-woodchop': 'banded-woodchop', 'cable-kickback': 'banded-kickback', 'cable-standing-hip-abduction': 'banded-standing-hip-abduction',
+};
 // Without the right equipment, an exercise becomes the first one of its list that is possible and not in the workout yet.
 export const INSTEAD = {
   'bench-press': ['dumbbell-bench-press', 'push-up', 'wide-push-up'], 'close-grip-bench-press': ['dumbbell-skull-crusher', 'dip', 'diamond-push-up'], 'incline-dumbbell-press': ['decline-push-up', 'push-up'],
   'cable-fly': ['dumbbell-fly', 'wide-push-up'], 'overhead-press': ['standing-dumbbell-press', 'pike-push-up'], 'seated-dumbbell-press': ['pike-push-up'], 'lateral-raise': ['prone-t-raise'],
-  'rear-delt-fly': ['prone-t-raise', 'prone-y-raise'], 'face-pull': ['rear-delt-fly', 'prone-y-raise'], 'barbell-row': ['dumbbell-bent-over-row', 'inverted-row', 'reverse-snow-angel'],
-  'seated-row': ['one-arm-dumbbell-row', 'inverted-row', 'doorway-row'], 'lat-pulldown': ['pull-up', 'one-arm-dumbbell-row', 'dumbbell-bent-over-row', 'towel-row'],
-  'pull-up': ['dumbbell-bent-over-row', 'towel-row'], 'inverted-row': ['one-arm-dumbbell-row', 'reverse-snow-angel'], 'chin-up': ['bicep-curl', 'doorway-row'],
-  'bicep-curl': ['chin-up', 'doorway-row', 'superman'], 'hammer-curl': ['commando-pull-up', 'superman', 'prone-y-raise'], 'tricep-pushdown': ['dumbbell-overhead-tricep-extension', 'dip', 'diamond-push-up', 'bench-dip'],
-  'overhead-tricep-extension': ['tricep-kickback', 'bench-dip', 'diamond-push-up'], dip: ['dumbbell-skull-crusher', 'diamond-push-up'], squat: ['goblet-squat', 'bodyweight-squat'], deadlift: ['dumbbell-sumo-deadlift', 'single-leg-glute-bridge'],
-  'romanian-deadlift': ['dumbbell-romanian-deadlift', 'lying-hamstring-walkout'], 'hip-thrust': ['dumbbell-hip-thrust', 'single-leg-glute-bridge'], 'leg-press': ['bulgarian-split-squat', 'forward-lunge'],
-  'leg-curl': ['lying-hamstring-walkout', 'glute-bridge'], 'leg-extension': ['step-up', 'wall-sit'], 'standing-calf-raise': ['single-leg-calf-raise'], 'bulgarian-split-squat': ['lateral-lunge'], 'walking-lunge': ['forward-lunge'],
+  'rear-delt-fly': ['band-pull-apart', 'inverted-row', 'bottle-pack-rear-delt-raise', 'prone-t-raise', 'reverse-snow-angel'], 'face-pull': ['rear-delt-fly', 'inverted-row', 'bottle-pack-rear-delt-raise', 'prone-t-raise', 'reverse-snow-angel'], 'barbell-row': ['dumbbell-bent-over-row', 'inverted-row', 'banded-row', 'reverse-snow-angel'],
+  'seated-row': ['one-arm-dumbbell-row', 'inverted-row', 'dumbbell-lat-pullover', 'doorway-row', 'towel-row'], 'lat-pulldown': ['pull-up', 'dumbbell-lat-pullover', 'one-arm-dumbbell-row', 'dumbbell-bent-over-row', 'towel-row'],
+  'pull-up': ['dumbbell-lat-pullover', 'banded-lat-pulldown', 'dumbbell-bent-over-row', 'towel-row'], 'inverted-row': ['one-arm-dumbbell-row', 'banded-row', 'reverse-snow-angel'], 'chin-up': ['bicep-curl', 'towel-row', 'doorway-row'],
+  'bicep-curl': ['chin-up', 'towel-row', 'doorway-row', 'superman'], 'hammer-curl': ['commando-pull-up', 'superman', 'prone-t-raise'], 'tricep-pushdown': ['dumbbell-overhead-tricep-extension', 'dip', 'diamond-push-up', 'bench-dip'],
+  'overhead-tricep-extension': ['tricep-kickback', 'bench-dip', 'diamond-push-up'], dip: ['dumbbell-skull-crusher', 'diamond-push-up'], squat: ['goblet-squat', 'banded-squat', 'bodyweight-squat'], deadlift: ['dumbbell-sumo-deadlift', 'single-leg-glute-bridge'],
+  'romanian-deadlift': ['dumbbell-romanian-deadlift', 'lying-hamstring-walkout'], 'hip-thrust': ['dumbbell-hip-thrust', 'banded-hip-thrust', 'single-leg-glute-bridge'], 'leg-press': ['bulgarian-split-squat', 'forward-lunge'],
+  'leg-curl': ['lying-hamstring-walkout', 'glute-bridge'], 'leg-extension': ['step-up', 'spanish-squat', 'wall-sit'], 'standing-calf-raise': ['single-leg-calf-raise'], 'bulgarian-split-squat': ['lateral-lunge'], 'walking-lunge': ['forward-lunge'],
   'cable-crunch': ['crunch'], 'hanging-leg-raise': ['lying-leg-raise'],
+  // the exercises of the higher levels (levels.js)
+  'front-squat': ['heel-elevated-goblet-squat', 'bodyweight-squat', 'lateral-lunge', 'skater-squat'], 'pause-squat': ['heel-elevated-goblet-squat', 'lateral-lunge', 'skater-squat'], 'hack-squat': ['bulgarian-split-squat', 'reverse-lunge', 'forward-lunge'],
+  'deficit-deadlift': ['dumbbell-romanian-deadlift', 'lying-hamstring-walkout'], 'machine-chest-press': ['dumbbell-floor-press', 'incline-push-up'], 'weighted-dip': ['dumbbell-floor-press', 'diamond-push-up'], 'skull-crusher': ['dumbbell-skull-crusher', 'diamond-push-up'],
+  'straight-arm-pulldown': ['dumbbell-lat-pullover', 'pull-up', 'scapular-push-up'], 'weighted-pull-up': ['dumbbell-lat-pullover', 'one-arm-dumbbell-row', 'towel-row'], 'chest-supported-row': ['dumbbell-seal-row', 'renegade-row', 'inverted-row', 'doorway-row', 'towel-row'],
+  'incline-dumbbell-curl': ['chin-up', 'towel-row', 'superman'], 'preacher-curl': ['concentration-curl', 'chin-up', 'towel-row', 'doorway-row'], shrug: ['dumbbell-shrug', 'scapular-push-up'],
+  'l-sit-pull-up': ['dumbbell-bent-over-row', 'towel-row'], 'commando-pull-up': ['one-arm-dumbbell-row', 'towel-row', 'doorway-row'],
+  'nordic-hamstring-curl': ['lying-hamstring-walkout', 'single-leg-glute-bridge'],
 };
+for (const [cable, band] of Object.entries(BAND_OF)) INSTEAD[cable] = [band, ...(INSTEAD[cable] || [])]; // with a band, a cable exercise keeps its movement
 // Easier versions for a Noob.
 export const EASIER = { 'pull-up': ['assisted-pull-up', 'negative-pull-up'], 'chin-up': ['assisted-chin-up', 'scapular-pull-up'], dip: ['assisted-dip', 'bench-dip'] };
+
+// ---- THE SKILL TREE of the body weight exercises: which one comes before, which one comes after, and where a new branch starts ----
+// Used by js/tree.js: the app offers the next step when every set reaches the goal, and the plans of the lab go one step easier or harder.
+// steps: [exercise, goal of each set], from the easiest to the hardest (reps, or seconds for a hold). An exercise the app does not have yet, or that needs other equipment, is skipped.
+// hard:  a beginner starts under it.
+// from:  [exercise, what is enough to open this branch]. start: where someone begins when we know nothing about them. then: the branch that follows the last step.
+// Sources: Overcoming Gravity charts (order), Recommended Routine of r/bodyweightfitness (3 sets of 8, then the next one; holds 30 s),
+// Ebben 2011 (part of the body weight in a push-up: hands on a 60 cm box 41%, knees 49%, hands on 30 cm 55%, floor 64%, feet on 30 cm 70%, on 60 cm 74%),
+// McKenzie 2022 (bench dip, then bar dip, then rings). The goals are a careful middle of what coaches give: no study compares them.
+const skill = (id, skip = 0) => TUNING.variants[id].steps.slice(skip).map(([ex, , goal]) => [ex, goal]); // the skills of the app keep their own goals
+export const TREE = {
+  // ---- push ----
+  pushup:    { group: 'Push', name: 'Push-ups', start: 'push-up', steps: [['wall-push-up', 15], ['knee-push-up', 15], ['incline-push-up', 15], ['push-up', 15], ['diamond-push-up', 12], ['decline-push-up', 12]], then: 'one-arm-push-up' },
+  'one-arm-push-up': { group: 'Push', name: 'One-arm push-up', from: ['push-up', 15], steps: skill('one-arm-push-up', 1) },
+  handstand: { group: 'Push', name: 'Handstand push-up', from: ['push-up', 8], steps: skill('handstand') },
+  balance:   { group: 'Push', name: 'Handstand hold', from: ['pike-push-up', 10], steps: [['wall-walk', 5], ['wall-handstand', 30], ['handstand-hold', 20]] },
+  dip:       { group: 'Push', name: 'Dips', from: ['push-up', 8], start: 'dip', steps: [['bench-dip', 12], ['negative-dip', 5], ['assisted-dip', 10], ['dip', 10], ['weighted-dip', 8]] },
+  rings:     { group: 'Push', name: 'Ring dips', from: ['dip', 10], steps: [['ring-support-hold', 20], ['ring-dip', 8]] },
+  korean:    { group: 'Push', name: 'Korean dip', from: ['dip', 10], steps: [['korean-dip', 8]] },
+  planche:   { group: 'Push', name: 'Planche', from: ['push-up', 15], steps: skill('planche') },
+  pseudo:    { group: 'Push', name: 'Planche push-ups', from: ['planche-lean', 30], steps: [['pseudo-planche-push-up', 8]] },
+  // The ultimate skills join two roads: `from` and `and` must both be reached before they open.
+  'planche-push-up': { group: 'Push', name: 'Planche push-up', ultimate: true, from: ['planche', 10], and: ['handstand-push-up', 8], steps: [['planche-push-up', 5]] },
+  'iron-cross': { group: 'Push', name: 'Iron cross', ultimate: true, from: ['ring-dip', 8], and: ['back-lever', 10], steps: [['iron-cross', 5]] },
+  // ---- pull ----
+  row:       { group: 'Pull', name: 'Rows', start: 'close-grip-inverted-row', steps: [['doorway-row', 15], ['table-row', 12], ['close-grip-inverted-row', 12], ['inverted-row', 12], ['feet-elevated-inverted-row', 12]] },
+  pullup:    { group: 'Pull', name: 'Pull-ups', start: 'pull-up', hard: true, steps: [['dead-hang', 30], ['scapular-pull-up', 10], ['negative-pull-up', 5], ['assisted-pull-up', 10], ['pull-up', 10], ['weighted-pull-up', 8]] },
+  chinup:    { group: 'Pull', name: 'Chin-ups', from: ['scapular-pull-up', 10], start: 'chin-up', hard: true, steps: [['assisted-chin-up', 10], ['chin-up', 10], ['weighted-chin-up', 8]] },
+  'muscle-up': { group: 'Pull', name: 'Muscle-up', from: ['pull-up', 10], steps: skill('muscle-up', 1) },
+  'front-lever': { group: 'Pull', name: 'Front lever', from: ['pull-up', 5], steps: skill('front-lever') },
+  'back-lever': { group: 'Pull', name: 'Back lever', from: ['pull-up', 5], steps: [['german-hang', 30], ['skin-the-cat', 5], ['back-lever-tuck', 20], ['back-lever-advanced-tuck', 15], ['back-lever-one-leg', 12], ['back-lever-straddle', 10], ['back-lever', 10]] },
+  'one-arm-pull-up': { group: 'Pull', name: 'One-arm pull-up', from: ['pull-up', 10], steps: [['archer-pull-up', 6], ['typewriter-pull-up', 6], ['one-arm-pull-up', 3]] },
+  'explosive-muscle-up': { group: 'Pull', name: 'Explosive muscle-up', from: ['muscle-up', 5], steps: [['explosive-muscle-up', 3]] },
+  hefesto:   { group: 'Pull', name: 'Hefesto', ultimate: true, from: ['skin-the-cat', 5], and: ['korean-dip', 8], steps: [['hefesto', 5]] },
+  'front-lever-to-muscle-up': { group: 'Pull', name: 'Front lever to muscle-up', ultimate: true, from: ['front-lever', 10], and: ['muscle-up', 5], steps: [['front-lever-to-muscle-up', 3]] },
+  'front-lever-row': { group: 'Pull', name: 'Front lever row', ultimate: true, from: ['front-lever', 10], and: ['feet-elevated-inverted-row', 12], steps: [['front-lever-row', 5]] },
+  // ---- legs ----
+  // Two legs, one leg in front, one leg almost alone; then two roads: the pistol, or the shrimp (which asks less of the ankles).
+  // Order: the squat page of r/bodyweightfitness (3 sets of 8 Bulgarian split squats, then the choice), BarBend (box, then assisted, then full pistol);
+  // Helme 2022: the front leg carries 84% in a Bulgarian split squat.
+  squat:     { group: 'Legs', name: 'Squats', start: 'bodyweight-squat', steps: [['bodyweight-squat', 20], ['bodyweight-split-squat', 12], ['chair-step-up', 12], ['couch-bulgarian-split-squat', 10]], then: 'pistol' },
+  pistol:    { group: 'Legs', name: 'Pistol squat', from: ['couch-bulgarian-split-squat', 8], steps: [['step-down', 10], ['single-leg-box-squat', 8], ['assisted-pistol-squat', 8], ['pistol-squat', 8]] },
+  shrimp:    { group: 'Legs', name: 'Shrimp squat', from: ['couch-bulgarian-split-squat', 8], steps: [['skater-squat', 10], ['shrimp-squat', 8]] },
+  'weighted-pistol-squat': { group: 'Legs', name: 'Weighted pistol squat', ultimate: true, from: ['pistol-squat', 8], and: ['shrimp-squat', 8], steps: [['weighted-pistol-squat', 5]] },
+  // The hips (glutes) and the knees (hamstrings) are two roads: a bridge does not prepare for a Nordic curl.
+  hinge:     { group: 'Legs', name: 'Glutes', start: 'glute-bridge', steps: [['glute-bridge', 20], ['couch-hip-thrust', 15], ['single-leg-glute-bridge', 12]] },
+  // Slides first, then the Nordic with less to carry: a short way, the way down only, a band, alone. Order: the hinge page of r/bodyweightfitness, E3 Rehab.
+  // Burrows 2020: help makes the Nordic easier step by step; Alt 2021: with help the whole way stays under control; Breed 2026: a slide on one leg
+  // loads the biceps femoris as much as a Nordic (0.9 of the body weight), so it is the top of this road at home.
+  nordic:    { group: 'Legs', name: 'Nordic curl', from: ['glute-bridge', 20], steps: [['lying-hamstring-walkout', 10], ['towel-hamstring-curl', 10], ['single-leg-towel-hamstring-curl', 6], ['partial-nordic-curl', 8], ['nordic-curl-negative', 5], ['banded-nordic-curl', 8], ['nordic-hamstring-curl', 5]] },
+  calves:    { group: 'Legs', name: 'Calves', start: 'calf-raise', steps: [['calf-raise', 20], ['single-leg-calf-raise', 15], ['weighted-single-leg-calf-raise', 12]] },
+  // ---- core ----
+  core:      { group: 'Core', name: 'Hollow body', start: 'plank', steps: [['dead-bug', 10], ['plank', 60], ['hollow-body-hold', 30], ['hollow-rock', 15]], then: 'dragon-flag' },
+  'dragon-flag': { group: 'Core', name: 'Dragon flag', from: ['hollow-body-hold', 30], steps: skill('dragon-flag') },
+  raises:    { group: 'Core', name: 'Leg raises', start: 'hanging-leg-raise', steps: [['lying-leg-raise', 15], ['hanging-knee-raise', 12], ['hanging-leg-raise', 10]] },
+  lsit:      { group: 'Core', name: 'L-sit', from: ['hanging-knee-raise', 12], steps: [['l-sit-hold', 20]] },
+  'human-flag': { group: 'Core', name: 'Human flag', from: ['hanging-leg-raise', 10], steps: [['human-flag-tuck', 15], ['human-flag-advanced-tuck', 12], ['human-flag-one-leg', 10], ['human-flag-straddle', 8], ['human-flag', 5]] },
+  wiper:     { group: 'Core', name: 'Windshield wiper', from: ['hanging-leg-raise', 10], steps: [['windshield-wiper', 8]] },
+  'elbow-lever': { group: 'Core', name: 'Elbow lever', from: ['plank', 60], steps: [['elbow-lever', 20]] },
+  'v-sit':   { group: 'Core', name: 'V-sit', ultimate: true, from: ['dragon-flag', 8], and: ['l-sit-hold', 20], steps: [['v-sit', 10]] },
+};
+// Same place in the tree, another feeling: a change of grip, of width or of speed. They count as the exercise they stand for.
+export const LIKE = {
+  'wide-push-up': 'push-up', 'hindu-push-up': 'push-up', 'push-up-shoulder-tap': 'push-up', 'deficit-push-up': 'decline-push-up', 'weighted-push-up': 'decline-push-up', 'explosive-push-up': 'decline-push-up', 'typewriter-push-up': 'archer-push-up',
+  'chair-dip': 'bench-dip', 'banded-assisted-pull-up': 'assisted-pull-up', 'banded-assisted-dip': 'assisted-dip', 'banded-assisted-chin-up': 'assisted-chin-up', 'chest-dip': 'dip', 'active-hang': 'dead-hang', 'neutral-grip-pull-up': 'pull-up', 'commando-pull-up': 'pull-up', 'towel-pull-up': 'pull-up', 'l-sit-pull-up': 'weighted-pull-up',
+  'towel-row': 'doorway-row', 'bodyweight-reverse-lunge': 'bodyweight-split-squat', 'bodyweight-walking-lunge': 'bodyweight-split-squat', 'forward-lunge': 'bodyweight-split-squat', 'reverse-lunge': 'bodyweight-split-squat', 'bulgarian-split-squat': 'couch-bulgarian-split-squat', 'stability-ball-hamstring-curl': 'towel-hamstring-curl',
+};
+// Takes the place of a step when its equipment is missing: the band does the work of the machine.
+export const STAND_IN = { 'assisted-pull-up': 'banded-assisted-pull-up', 'assisted-dip': 'banded-assisted-dip', 'assisted-chin-up': 'banded-assisted-chin-up' };
+export const HOLDS = new Set(['wall-handstand', 'handstand-hold', 'dead-hang', 'plank', 'hollow-body-hold', 'l-sit-hold', 'v-sit', 'elbow-lever', 'ring-support-hold', 'iron-cross', 'german-hang']);
+// The skill tree screen (js/skilltree.js). columns: where each branch stands in its sky, from left (0) to right (1). big: the skills with their name on the sky, the ultimate ones first.
+export const SKY = {
+  colors: { Push: '#ff3d8b', Pull: '#2fe0ff', Legs: '#ffb13d', Core: '#a98bff', Lifts: '#3ddc97' },
+  columns: { balance: .01, handstand: .2, 'one-arm-push-up': .37, 'planche-push-up': .42, pushup: .5, planche: .62, pseudo: .74, korean: .74, dip: .87, rings: .98, 'iron-cross': .88,
+    row: .06, 'front-lever-row': .1, chinup: .26, 'front-lever': .26, 'front-lever-to-muscle-up': .42, pullup: .45, 'muscle-up': .58, 'explosive-muscle-up': .5, 'one-arm-pull-up': .79, hefesto: .8, 'back-lever': .97,
+    calves: .1, pistol: .33, squat: .48, 'weighted-pistol-squat': .48, shrimp: .6, nordic: .765, hinge: .97, 'elbow-lever': .06, core: .21, 'dragon-flag': .35, 'v-sit': .46, lsit: .55, raises: .73, wiper: .73, 'human-flag': .92 },
+  big: ['front-lever-row', 'front-lever-to-muscle-up', 'hefesto', 'iron-cross', 'planche-push-up', 'v-sit', 'weighted-pistol-squat', 'planche', 'front-lever', 'back-lever', 'human-flag', 'muscle-up', 'explosive-muscle-up', 'handstand', 'one-arm-push-up', 'one-arm-pull-up', 'dragon-flag', 'pistol', 'shrimp', 'nordic', 'lsit'],
+  // The big lifts: the weight of each star, really lifted once, the same for every body weight (m man, f woman). any: the lifts that count. first: the kilos on the picture of the first session.
+  // The pictures (img/plates) show the kilos of the same star. added: the kilos on the belt, without the body weight.
+  // Their steps: strengthlevel.com, elite = +93 kg pull-up and +125 kg dip for a man, +51 and +72 for a woman (2026-12).
+  lifts: {
+    press:    { ex: 'overhead-press', any: ['overhead-press'], short: 'Press', col: 0, first: 30, kg: { m: [40, 50, 60, 80, 100, 120, 140, 160], f: [20, 25, 30, 40, 50, 60, 70, 80] }, lb: { m: [95, 115, 135, 185, 225, 265, 315, 355], f: [45, 55, 65, 95, 115, 135, 155, 185] } },
+    bench:    { ex: 'bench-press', any: ['bench-press'], short: 'Bench', col: .15, first: 40, kg: { m: [60, 80, 100, 120, 140, 160, 180, 200], f: [30, 40, 50, 60, 80, 90, 100, 120] }, lb: { m: [135, 185, 225, 275, 315, 365, 405, 455], f: [65, 95, 115, 135, 185, 205, 225, 275] } },
+    squat:    { ex: 'squat', any: ['squat', 'pause-squat'], short: 'Squat', col: .475, first: 40, kg: { m: [60, 100, 140, 180, 220, 250, 280, 300], f: [40, 60, 80, 100, 130, 150, 180, 200] }, lb: { m: [135, 225, 315, 405, 495, 545, 615, 665], f: [95, 135, 185, 225, 285, 335, 405, 455] } },
+    deadlift: { ex: 'deadlift', any: ['deadlift', 'sumo-deadlift'], short: 'Deadlift', col: .63, first: 60, kg: { m: [100, 140, 180, 220, 260, 300, 320, 340], f: [60, 80, 100, 130, 160, 180, 200, 220] }, lb: { m: [225, 315, 405, 495, 585, 665, 705, 755], f: [135, 185, 225, 285, 355, 405, 455, 495] } },
+    pull:     { ex: 'weighted-pull-up', any: ['weighted-pull-up', 'weighted-chin-up'], added: true, short: 'Pull-up', col: .79, first: 5, kg: { m: [10, 20, 30, 40, 60, 80, 100, 120], f: [5, 10, 15, 20, 30, 40, 50, 60] }, lb: { m: [25, 45, 70, 90, 135, 180, 225, 265], f: [10, 25, 35, 45, 70, 90, 115, 135] } },
+    dips:     { ex: 'weighted-dip', any: ['weighted-dip'], added: true, short: 'Dip', col: .95, first: 5, kg: { m: [10, 20, 40, 60, 80, 100, 130, 160], f: [5, 10, 20, 30, 40, 50, 65, 80] }, lb: { m: [25, 45, 90, 135, 180, 225, 290, 355], f: [10, 25, 45, 70, 90, 115, 145, 180] } },
+  },
+  // The crowns: the total of the best bench, squat and deadlift. at: their height in the sky.
+  total: ['bench', 'squat', 'deadlift'], totalColumn: .325,
+  clubs: [
+    { name: 'Iron club', at: 4.2, kg: { m: 300, f: 180 }, lb: { m: 650, f: 400 } }, { name: 'Steel club', at: 5.4, kg: { m: 450, f: 270 }, lb: { m: 1000, f: 600 } }, { name: 'Titan club', at: 6.6, kg: { m: 600, f: 360 }, lb: { m: 1300, f: 800 } },
+    { name: 'Legend club', at: 7.8, kg: { m: 700, f: 430 }, lb: { m: 1550, f: 950 } }, { name: 'Olympus club', at: 9, kg: { m: 800, f: 500 }, lb: { m: 1750, f: 1100 } },
+  ],
+};

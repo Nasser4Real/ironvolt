@@ -1,7 +1,8 @@
 // Game engine: pure calculations, no screen code. Everything is derived from the raw log.
 import { EXERCISES } from './exercises.js';
 import { FAMILIES, LINKS } from './families.js';
-import { MUSCLES, TRAITS, TUNING, PARTS, BROAD, NEEDS_BARS } from './config.js';
+import { nextStep, placeOf } from './tree.js';
+import { MUSCLES, TRAITS, TUNING, PARTS, BROAD, NEEDS_BARS, NEEDS_GYM } from './config.js';
 
 export const DAY = 864e5;
 export const LB = 0.45359237;
@@ -60,9 +61,12 @@ function draw(list, n, seed) {
 // Can this exercise be done with this equipment? gear: list of keys of GEAR.
 export function canDo(e, gear) {
   if (gear.includes('gym')) return true;
+  if (NEEDS_GYM.includes(e.id)) return false;
   if (NEEDS_BARS.includes(e.id) || e.equipment === 'Pull-up Bar') return gear.includes('bars');
+  if (e.equipment === 'Pull-up Bar + Band') return gear.includes('bars') && gear.includes('band');
   if (e.equipment === 'Dumbbell') return gear.includes('dumbbells');
-  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Resistance Band', 'Bench', 'Box', 'Stability Ball', 'Sled'].includes(e.equipment);
+  if (e.equipment === 'Resistance Band') return gear.includes('band');
+  return !['Barbell', 'Machine', 'Cable', 'Plate', 'Kettlebell', 'Bench', 'Stability Ball', 'Sled'].includes(e.equipment);
 }
 const gearOf = (data) => data.profile?.gear || ['gym']; // no answer: everything is possible
 
@@ -726,7 +730,7 @@ export function createEngine(overrides = {}, custom = []) {
     const main = Object.entries(e.muscles).sort((a, b) => b[1] - a[1])[0]?.[0];
     const share = s.lifts[e.id] ?? (s.categories[e.category] || s.categories.isolation) * (e.equipment === 'Dumbbell' ? s.oneDumbbell : 1);
     const u = unitKg(settings.unit), grid = step(e, 'any', settings) * u;
-    const kg = settings.bodyweight * share * level * (me.sex === 'f' ? s.woman[main] || 0.7 : 1) * (scheme.id === 'highrep' ? s.highrep : 1);
+    const kg = settings.bodyweight * share * level * (me.sex === 'f' ? s.woman[main] || 0.7 : 1) * (scheme.unit === 'reps' && scheme.min >= 10 ? s.highrep : 1);
     out.weight = Math.max(e.equipment === 'Barbell' ? s.bar[settings.unit] * u : grid, Math.floor(kg / grid + 1e-6) * grid);
     out.why = 'Starting guess. Change it if it feels too light or too heavy.';
   }
@@ -817,6 +821,9 @@ export function createEngine(overrides = {}, custom = []) {
     const stuck = recent.length >= T.progression.missesBeforeDrop && recent.every((h) => missed(h) && (!loaded || workWeight(h) === W));
     const lighter = (f) => (e.type === 'assist' ? W + inc : down(W * f));
     out.weight = W;
+    // The goal of the skill tree on every set: ready for the next step (the app offers it). With a machine that helps: only once it hardly helps.
+    const goal = placeOf(exId)?.goal, unit = e.type === 'hold' ? 'sec' : 'reps', all = at.length >= need ? Math.min(...at.slice(0, need)) : 0;
+    if (!away && goal && ['body', 'hold', 'assist'].includes(e.type) && scheme.unit === unit && all >= goal && (e.type !== 'assist' || W <= Math.max(inc, (settings.bodyweight || 0) * T.offer.help))) out.ready = all;
 
     if (away) {
       if (loaded && W != null) out.weight = lighter(T.progression.layoffTo);
@@ -843,10 +850,10 @@ export function createEngine(overrides = {}, custom = []) {
         while (can(out.weight + inc) >= scheme.max) out.weight += inc;
         out.why = 'Top of the range reached: weight goes up.';
       } else if (e.type === 'assist') {
-        out.weight = Math.max(0, W - inc); out.next = W > 0 ? null : harder(exId);
+        out.weight = Math.max(0, W - inc);
         out.why = W > 0 ? 'Top of the range reached: less help today.' : 'You no longer need help: try the full version.';
       } else if (loaded) { out.weight = W + inc; out.why = 'Top of the range reached: weight goes up.'; }
-      else if (scheme.unit === 'reps') { out.next = harder(exId); more(1, out.next ? 'Top of the range reached: add a rep, or try a harder version.' : 'Top of the range reached: keep adding reps.'); }
+      else if (scheme.unit === 'reps') { more(1, out.ready && nextStep(exId, getEx) ? 'Top of the range reached: add a rep, or try a harder version.' : 'Top of the range reached: keep adding reps.'); }
       else if (scheme.unit === 'sec' && e.category !== 'mobility') more(scheme.add, 'Top of the range reached: hold a little longer.', T.growth.reps.mostSec);
       else { more(0, scheme.unit === 'min' ? 'Top of the range reached: same time, a little faster.' : 'Top of the range reached: keep it.'); out.aim = null; }
       return out;
@@ -876,9 +883,18 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  // The next harder version of a body weight exercise, easiest first.
-  const harder = (id) => { const l = T.ladders.find((x) => x.includes(id)); return l ? l.slice(l.indexOf(id) + 1) : null; };
-  const nextVersion = (id, data) => harder(id)?.find((x) => getEx(x) && canDo(getEx(x), gearOf(data))) || null;
+  // The variant of a body weight skill to train now (T.variants), from what the person can do: mine = { v: variant done with good form,
+  // n: best seconds or reps in one set }. Nothing yet: the first one. The goal of a variant reached: the next one, from its start.
+  // sets of `work` seconds or reps, up to `goal`. fits: only the variants that are possible (in the app, with this equipment).
+  function variantNow(id, mine, fits = (x) => !!getEx(x)) {
+    const L = T.variants[id], steps = L?.steps.filter(([x]) => fits(x)) || []; if (!steps.length) return null;
+    const all = L.steps.findIndex(([x]) => x === mine?.v), had = steps.findLastIndex(([x]) => L.steps.findIndex(([y]) => y === x) <= all), at = Math.max(0, had), done = had >= 0 && steps[at][0] === mine.v ? mine.n || 0 : had >= 0 ? steps[at][2] : 0;
+    const i = done >= steps[at][2] && steps[at + 1] ? at + 1 : at, [ex, name, goal] = steps[i], fresh = i > at || !done;
+    return { ex, name, goal, unit: L.unit, sets: L.sets, work: fresh ? Math.min(L.start, goal) : Math.max(1, Math.min(goal, Math.round(done * T.variantShare))), next: steps[i + 1] || null, moved: i > at, step: i };
+  }
+  // The next step of the skill tree that is in the app and possible with the equipment.
+  const nextVersion = (id, data) => nextStep(id, (x) => getEx(x) && canDo(getEx(x), gearOf(data)));
+  const stepGoal = (id) => placeOf(id)?.goal ?? null;
 
   // ---------- programs ----------
   // { id, kind, ex, max: training max in kg, start, end }. Everything else is counted again from the workouts.
@@ -905,7 +921,7 @@ export function createEngine(overrides = {}, custom = []) {
   function programInfo(kind, exId, data, state, now = Date.now()) {
     const P = T.programs[kind], e = getEx(exId), hist = state.ex[exId]?.history || [], max = reference(e, hist, [], data.settings.bodyweight), bw = data.settings.bodyweight, need = P.least?.[exId]?.[data.profile?.sex === 'f' ? 'f' : 'm'], notes = [];
     if (need && bw && max < need * bw) notes.push('weak');
-    if (P.least && data.profile?.experience !== 'hacker' && !(state.sessions[0] && now - state.sessions[0].end > 365 * DAY)) notes.push('young');
+    if (P.least && !['pro', 'hacker'].includes(data.profile?.experience) && !(state.sessions[0] && now - state.sessions[0].end > 365 * DAY)) notes.push('young');
     return { max, training: P.of * max, notes, days: typical(data).flat().filter((p) => p.workout.items.some((i) => i.ex === exId)).length, need: need && bw ? need * bw : null };
   }
 
@@ -978,7 +994,7 @@ export function createEngine(overrides = {}, custom = []) {
         if (goal && goal.w > done + 0.01) add_(p, 'test', id);
       }
       const next = e.type === 'body' && top >= B.harderAt && nextVersion(id, data);
-      if (next) add_(p, 'harder', next, { from: id });
+      if (next && ['body', 'weight'].includes(getEx(next).type)) add_(p, 'harder', next, { from: id });
       else if (hist.length >= 3 && now - up.t > B.stale * DAY) add_(p, 'volume', id);
       else add_(p, 'reps', id);
     }
@@ -1118,6 +1134,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, pastLevels, weekNo, waiting, progress, restart, setWeek, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
-    strengthTier, nextVersion, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
+  return { T, exercises, getEx, variantNow, pastLevels, weekNo, waiting, progress, restart, setWeek, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+    strengthTier, nextVersion, stepGoal, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

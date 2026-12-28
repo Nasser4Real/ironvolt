@@ -176,7 +176,7 @@ const GUESSED = `
   towel-pull-up 20, sled-pull-hip-drive 20, seal-jack 20, crab-walk 20, cable-pallof-hold 20, towel-row 18, banded-dead-bug 18, cable-triceps-kickback 40, overhead-triceps-stretch 39, wrist-curl-barbell 38, incline-hammer-curl 37,
   farmer-carry-kettlebell 36, zottman-curl 34, suitcase-carry 34, farmer-carry-trap-bar 30, wrist-extension-barbell 28, suitcase-carry-kettlebell 28, l-sit-hold-hanging 28,
   dumbbell-face-pull 26, dragon-flag-tuck 26, bent-over-dumbbell-face-pull 24, dragon-flag-negative 24, wrist-curl-kettlebell 22, l-sit-kicks 22, dragon-flag-advanced-tuck 22,
-  wrist-extension-kettlebell 20, l-sit-kicks-hanging 20, l-sit-knee-kicks 20, l-sit-knee-kicks-hanging 20, dragon-flag-one-leg 20, dragon-flag-straddle 20`;
+  wrist-extension-kettlebell 20, l-sit-kicks-hanging 20, l-sit-knee-kicks 20, l-sit-knee-kicks-hanging 20, dragon-flag-one-leg 20, dragon-flag-straddle 20, wall-handstand 34, negative-dip 30, bottle-pack-rear-delt-raise 22`;
 const read = (s) => s.trim().split(/,\s*/).map((x) => x.split(/\s+/)).map(([id, n]) => [id, +n]);
 export const POPULAR = Object.fromEntries([...read(LOGGED), ...read(GUESSED)]);
 // The user's own exercises come first among those that fit equally well.

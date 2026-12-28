@@ -6,7 +6,8 @@
 //   name: "A1: " and "A2: " are supersets. "(optional)" can be skipped.
 // Weights from a share are rounded like the sheet: 2.5 kg or 5 lb (MROUND).
 export const PW2 = {
-  id: 'pw2', name: 'Modified PW2.0', text: 'Powerbuilding. The main lifts come from your one-rep maxes, the rest by RPE.',
+  id: 'pw2', name: 'Modified PW2.0', level: 'pro', goals: ['powerlifting', 'bodybuilding', 'strength'], // the labels: one level (EXPERIENCE) and the goals it serves (GOALS)
+  text: 'Powerbuilding. The main lifts come from your one-rep maxes, the rest by RPE.',
   // a/b reps: a dropset [lightest share taken off, heaviest, 'last' = on the last set only], or two parts at the same weight (any a/b not listed).
   drops: { '10/15': [0.3, 0.5], '12/20': [0.5, 0.75, 'last'], '15/10': [0.3, 0.5] },
   myoLast: ['10(+3+3+3)'], // myo-reps on the last set only. The others: on every set.

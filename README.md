@@ -12,6 +12,10 @@ A workout tracker with levels, quests, skills and weekly rogue-like runs. It is 
 | Studies behind the level numbers | `RESEARCH.md` |
 | The 21 muscles, their groups and the color scale of the levels | `js/config.js` (`PARTS`, `TIERS`) |
 | Ready-made workouts and splits, types of workout and their colors | `js/config.js` (`STARTER_...`, `KINDS`) |
+| The four levels (Noob, Intermediate, Pro, Hacker): years and usual lifts | `js/config.js` (`EXPERIENCE`) |
+| The version of each ready-made split for each level | `js/levels.js` |
+| Skill tree: the order of the body weight exercises and the goal that opens the next one | `TREE` in `js/config.js` (when it is offered: `offer`) |
+| Find a plan: goals of each split, level and goals of each fixed program | `SPLIT_GOALS` in `js/config.js`, `level` and `goals` in `js/programs.js` |
 
 To try values inside the app: Settings, tap the version number 7 times, then open **Tuning lab**. Exercise pages then also show the hidden category.
 
@@ -20,6 +24,7 @@ Levels are never stored. They are recalculated from the recorded sets, so a new 
 ## Files
 
 - `js/engine.js`: all calculations, no screen code
+- `js/tree.js`: the logic of the skill tree
 - `js/app.js`: screens and actions
 - `js/dev.js`: the Dev tab. It plays the animations and simulates events on a copy of the data. Hide it with `APP.dev` in `js/config.js`.
 - `js/store.js`: saving and backups

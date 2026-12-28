@@ -30,3 +30,27 @@ These numbers come from invented lifters trained by the real engine: 11 plan and
 - Bosses: one goal a week, taken from the last results. One notch harder after a win, two easier after a loss. The player wins about three out of four.
 - Cards: a fixed bonus on the next workout only, 2 to 4% of the player XP in a year. They never change muscle levels.
 - Smolov Jr and 5/3/1 start from 90% of the one-rep max, so the estimate can be a little wrong without harm.
+
+## Four levels of experience (2026-12-28)
+
+- Names, years and usual lifts follow Jeff Nippard, [How Strong Should You Be? (Noob To Freak)](https://jeffnippard.com/blogs/news/how-strong-should-you-be-noob-to-freak-1). He has six levels: Noob, Beginner, Intermediate, Advanced, Elite, Freak. Here Noob = his Noob and Beginner, Pro = Advanced, Hacker = Elite. Freak is left out: it needs rare genetics.
+- He gives no number of sets or days. These follow [RP Strength](https://rpstrength.com/blogs/videos/how-beginners-intermediates-and-advanced-lifters-should-train-differently): beginners 2 to 4 days and few sets, intermediates 3 to 6 days and 5 to 15 sets a muscle a week, advanced 4 to 6 days and more sets for some muscles. Its years differ: 0-2, 3-6, 7+.
+- The exact exercises, sets and rep ranges of `js/levels.js` are our own choice inside these limits. No study tested these programs.
+- Not everybody agrees with levels: [Barbell Medicine](https://www.barbellmedicine.com/blog/novice-intermediate-advanced-strength-training/) says there are no clear borders between them. So the level can be changed at any time, split by split.
+- What changes with the level, from PubMed (read as abstracts, 2026-12-28):
+  - Heavy and light days in the same week beat a steady plan for strength in trained people, not in beginners. No difference for size ([Moesgaard 2022](https://doi.org/10.1007/s40279-021-01636-1)). But the new ACSM position stand finds no consistent effect of periodization overall ([Currier 2026](https://doi.org/10.1249/MSS.0000000000003897)).
+  - Same position stand: strength likes 80% of the max or more, 2 to 3 sets, at least twice a week. Size likes 10 sets a week or more.
+  - Planned variation of exercises helps; too much random change can slow the gains ([Kassiano 2022](https://doi.org/10.1519/JSC.0000000000004258)).
+  - Survey of powerlifters: nearly all use variations of the lifts, most often slower lowering and pauses, with 4 to 7 reps ([Amdi 2026](https://doi.org/10.1519/JSC.0000000000005261)). It shows what they do, not that it works better.
+  - Drop sets give the same size in less time ([Sodal 2023](https://doi.org/10.1186/s40798-023-00620-5)), myo-reps too in one small study ([Bradshaw 2026](https://doi.org/10.1519/JSC.0000000000005388)).
+  - A week off in the middle of 9 weeks gave no more size and a little less strength ([Coleman 2024](https://doi.org/10.7717/peerj.16777)).
+  - Split or full body: same result with the same number of sets ([Ramos-Campo 2024](https://doi.org/10.1519/JSC.0000000000004774)).
+  - Harder push-ups raised the bench press max like bench press training, in 4 weeks and 23 men ([Kotarsky 2018](https://doi.org/10.1519/JSC.0000000000002345)).
+  - No study found that compares Larsen press, Spoto press or rack pulls between levels. Their use here is coaching practice.
+- **Ways to make a set harder** (abstracts on PubMed, 2026-12-28). They mostly save time; they do not build more.
+  - Cluster sets: same strength, power, size and endurance as normal sets whatever the level, with less fatigue, 29 studies (Davies 2021, 10.1007/s40279-020-01408-3); same size in trained people (Vargas-Molina 2025, 10.1007/s00421-025-05712-6).
+  - Drop sets: same size in a half to a third of the time (Sødal 2023, 10.1186/s40798-023-00620-5). Rest-pause: same strength, more thigh size in 6 weeks, 18 trained people (Prestes 2019, 10.1519/JSC.0000000000001923). Myo-reps: same size and strength, about 30% less volume load, trained men (Bradshaw 2026, 10.1519/JSC.0000000000005388).
+  - Supersets: same gains, shorter; opposite muscles keep their reps, the same muscle twice loses some (Zhang 2025, 10.1007/s40279-025-02176-8). Time-saving methods together: Iversen 2021, 10.1007/s40279-021-01490-1.
+  - All advanced methods in trained people: a small to moderate gain for strength, none for size (Tsartsapakis 2026, 10.3390/jfmk11010080). Slow lowering: maybe a little more strength, no more size (Amdi 2025, 10.1080/02640414.2025.2535198).
+  - Stretched partials: as good as full reps when trained (Wolf 2025, 10.7717/peerj.18904); after failure, a little more calf size in untrained men (Larsen 2025, 10.3389/fpsyg.2025.1494323). Paused reps: what powerlifters do (Amdi 2026, 10.1519/JSC.0000000000005261), no training trial found.
+- **Front lever, planche**: no training study found. The steps and the hold times (5 to 30 s, depending on the coach) come from coaching pages; ours are in `TUNING.variants`.

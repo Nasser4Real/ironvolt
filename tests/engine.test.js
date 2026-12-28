@@ -2,9 +2,11 @@
 // /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
 import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, spread } from '../js/engine.js';
 import { fakeHistory, fakeSession } from '../js/dev.js';
-import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION, PROGRAMS, rxItem, addProgram } from '../js/store.js';
+import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION, PROGRAMS, rxItem, addProgram, setLevel, changedByHand, hasLevels, levelDays, findPlans, starter, setVariants } from '../js/store.js';
+import { LEVELS } from '../js/levels.js';
+import { createSky, starsHtml, mapHtml, mapDots } from '../js/skilltree.js';
 import { arrange, unstack, moveDay, freeDays, moreDays, fit, clashes } from '../js/week.js';
-import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
+import { TREE, SKY, STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, KINDS, GOALS, EXPERIENCE, GEAR, NEEDS_BARS, INSTEAD, EASIER, PARTS, PART_GROUPS, BROAD, MUSCLES, TIERS, tierOf, TUNING } from '../js/config.js';
 import { EXERCISES } from '../js/exercises.js';
 import { FAMILIES, LINKS, VERSIONS } from '../js/families.js';
 import { BODY } from '../js/body.js';
@@ -280,7 +282,7 @@ ok(v3.v === DATA_VERSION && v3.routines.map((r) => r.id).join() === 'r-ppl,r-run
 { // version 4: abs or calves at the end of five ready-made workouts
   const want = { 'w-legs': 'plank', 'w-fulla': 'standing-calf-raise', 'w-pls': 'standing-calf-raise', 'w-cap': 'calf-raise', 'w-home': 'calf-raise' };
   const list = (d, id) => d.workouts.find((w) => w.id === id).items.map((i) => i.ex), before = (d) => ({ ...d, v: 3, workouts: d.workouts.map((w) => (want[w.id] ? { ...w, items: w.items.slice(0, -1) } : w)) });
-  for (const me of [null, { gear: ['gym'], experience: 'noob' }, { gear: ['gym'], experience: 'pro' }, { gear: [], experience: 'noob' }, { gear: [], experience: 'hacker' }]) {
+  for (const me of [null, { gear: ['gym'] }, { gear: ['dumbbells'] }, { gear: ['bars'] }, { gear: [] }]) {
     const now = me ? applyPlan(freshData(E), ['bodybuilding'], 3, E, me) : freshData(E), up = migrate(before(now), E);
     ok(up.v === DATA_VERSION && JSON.stringify(up.workouts.map((w) => w.items.map((i) => i.ex))) === JSON.stringify(now.workouts.map((w) => w.items.map((i) => i.ex))), 'version 3 to 4 gives the new lists ' + JSON.stringify(me), Object.keys(want).map((id) => [list(up, id), list(now, id)]));
     for (const id in want) ok(new Set(list(now, id)).size === list(now, id).length, 'no exercise twice in ' + id + JSON.stringify(me), list(now, id));
@@ -319,22 +321,89 @@ for (const g of choices) for (let n = 2; n <= 6; n++) for (const p of suggestPla
 const hr = applyPlan(freshData(E), ['bodybuilding'], 3, E), sch = (x) => x.workouts.find((w) => w.id === 'w-push').items[0].scheme;
 ok(sch(hr) === 'highrep' && sch(applyPlan(freshData(E), ['bodybuilding', 'strength'], 5, E)) === 'heavy', 'bodybuilding is high-rep');
 
+ok(!canDo(E.getEx('banded-row'), []) && canDo(E.getEx('banded-row'), ['band']) && !canDo(E.getEx('seated-row'), ['band']), 'a band gives the band exercises only');
+ok(['dumbbells', 'bars', 'band'].every((g) => !canDo(E.getEx('nordic-hamstring-curl'), [g])) && canDo(E.getEx('nordic-hamstring-curl'), ['gym']) && canDo(E.getEx('bench-dip'), []), 'Nordic curl: gym only, bench dip: anywhere');
 // equipment and experience: every workout stays possible, full and without doubles
 for (const id of [...NEEDS_BARS, ...Object.entries({ ...INSTEAD, ...EASIER }).flat(2)]) ok(E.getEx(id), 'exercise exists ' + id);
-const gears = [[], ['gym'], ['dumbbells'], ['bars'], ['dumbbells', 'bars'], ['gym', 'dumbbells', 'bars']];
+const gears = [[], ['gym'], ['dumbbells'], ['bars'], ['band'], ['dumbbells', 'bars'], ['bars', 'band'], ['gym', 'dumbbells', 'bars']];
 for (const gear of gears) for (const experience of Object.keys(EXPERIENCE)) {
-  const d = applyPlan(freshData(E), ['strength', 'cardio'], 4, E, { gear, experience }), base = freshData(E), what = gear.join('+') + ' ' + experience;
-  d.workouts.forEach((w, n) => {
-    const missing = base.workouts[n].items.length - w.items.length;
-    ok(w.items.every((i) => canDo(E.getEx(i.ex), gear) && E.T.schemes[i.scheme].fits.includes(E.getEx(i.ex).type)), 'possible ' + what + ' ' + w.name, w.items);
-    ok(missing === 0 && new Set(w.items.map((i) => i.ex)).size === w.items.length, 'full, no doubles ' + what + ' ' + w.name, w.items.map((i) => i.ex));
+  const d = applyPlan(freshData(E), ['strength', 'cardio'], 4, E, { gear, experience }), what = gear.join('+') + ' ' + experience;
+  for (const r of d.routines) LEVELS[r.id][experience].workouts.forEach((v) => {
+    const w = d.workouts.find((x) => x.id === v.id), missing = v.items.length - w.items.length, most = (!gear.length || gear.join() === 'band') && ['pro', 'hacker'].includes(experience) ? 1 : 0;
+    ok(w.items.every((i) => canDo(E.getEx(i.ex), gear) && i.sets > 0 && E.T.schemes[i.scheme].fits.includes(E.getEx(i.ex).type)), 'possible ' + what + ' ' + r.id + ' ' + w.name, w.items);
+    ok(missing <= most && new Set(w.items.map((i) => i.ex)).size === w.items.length, 'full, no doubles ' + what + ' ' + r.id + ' ' + w.name, w.items.map((i) => i.ex));
   });
   ok(d.profile.experience === experience && d.profile.gear.join() === gear.join(), 'profile kept ' + what);
 }
 const first = (experience, sex, ex = 'bench-press', scheme = 'heavy', unit = 'kg') => { const d = freshData(E); Object.assign(d.profile, { experience, sex }); Object.assign(d.settings, { bodyweight: 75, unit }); return E.suggest(ex, { scheme, sets: null }, E.derive(d), d.settings).weight; };
 ok(first(null, 'm') === null, 'no experience, no first weight');
-ok(first('noob', 'm') === 20 && first('pro', 'm') === 32.5 && first('hacker', 'm') === 52.5 && first('noob', 'f') === 20, 'first bench press', [first('noob', 'm'), first('pro', 'm'), first('hacker', 'm')]);
-ok(first('pro', 'm', 'lateral-raise', 'highrep') === 2 && Math.abs(first('noob', 'm', 'squat', 'heavy', 'lb') / 0.45359237 - 45) < 0.01, 'first light weights', first('pro', 'm', 'lateral-raise', 'highrep'));
+ok(first('noob', 'm') === 20 && first('inter', 'm') === 32.5 && first('pro', 'm') === 42.5 && first('hacker', 'm') === 52.5 && first('noob', 'f') === 20, 'first bench press', Object.keys(EXPERIENCE).map((x) => first(x, 'm')));
+ok(first('inter', 'm', 'lateral-raise', 'highrep') === 2 && Math.abs(first('noob', 'm', 'squat', 'heavy', 'lb') / 0.45359237 - 45) < 0.01, 'first light weights', first('pro', 'm', 'lateral-raise', 'highrep'));
+{ // the skill tree screen (skilltree.js)
+  const K = createSky(E), H = (o) => ({ ex: Object.fromEntries(Object.entries(o).map(([k, sets]) => [k, { history: sets.map((x) => ({ sets: [x] })) }])) }), s = (R, id) => R.st[id].s;
+  for (const b of Object.keys(TREE)) { ok(SKY.columns[b] >= 0 && SKY.columns[b] <= 1, `sky: a column for ${b}`); ok(SKY.colors[TREE[b].group], `sky: a color for ${b}`); }
+  ok(SKY.big.every((b) => TREE[b]) && Object.keys(SKY.columns).every((b) => TREE[b]), 'sky: only branches of the tree');
+  for (const [b, L] of Object.entries(SKY.lifts)) { ok(L.any.every((x) => E.getEx(x)), `sky: the lifts of ${b} are in the app`); for (const u of ['kg', 'lb']) for (const w of ['m', 'f']) ok(L[u][w].length === 8 && L[u][w].every((x, i) => !i || x > L[u][w][i - 1]), `sky: ${b} ${u} ${w} goes up`); }
+  for (const u of ['kg', 'lb']) for (const w of ['m', 'f']) ok(SKY.clubs.every((C, i) => !i || C[u][w] > SKY.clubs[i - 1][u][w]), `sky: crowns ${u} ${w} go up`);
+  ok(new Set(K.nodes.map((n) => n.id)).size === K.nodes.length && K.nodes.every((n) => !n.up || K.at(n.up)), 'sky: every star once, every link goes somewhere');
+  const none = K.read({ ex: {} }), all = K.nodes.filter((n) => none.st[n.id].s === 'soon');
+  ok(none.count(K.nodes)[0] === 0 && none.total === 0, 'sky: nothing lit for a new person');
+  ok(K.groups.every((g) => K.nodes.some((n) => n.g === g && s(none, n.id) === 'now')), 'sky: something to try in every sky');
+  ok(all.every((n) => !E.getEx(n.id)) && none.count(K.nodes)[1] === K.nodes.length - all.length, 'sky: what is not in the app says so, and is not counted');
+  const R = K.read(H({ 'pull-up': [{ r: 10 }, { r: 3 }], 'bench-press': [{ w: 100, r: 5 }, { w: 60, r: 5 }], squat: [{ w: 140, r: 1 }], 'sumo-deadlift': [{ w: 180, r: 1 }], plank: [{ s: 40 }] }));
+  ok(s(R, 'pull-up') === 'done' && s(R, 'dead-hang') === 'done' && s(R, 'weighted-pull-up') === 'now', 'sky: a pull-up lights what is under it, a worse day changes nothing');
+  ok(s(R, 'bench@3') === 'done' && s(R, 'bench@4') === 'now' && s(R, 'bench@5') === 'next' && s(R, 'bench@6') === 'far', 'sky: the bench stars', R.st['bench@4']);
+  ok(R.total === 420 && s(R, 'club@0') === 'done' && s(R, 'club@1') === 'next', 'sky: the crowns add the three lifts', R.total);
+  ok(s(R, 'deadlift@3') === 'done', 'sky: a sumo deadlift is a deadlift'); ok(s(R, 'plank') === 'now' && R.st.plank.n === 40, 'sky: seconds for a hold', R.st.plank);
+  const W = K.read(H({ 'weighted-pull-up': [{ w: 45, r: 2 }], 'weighted-dip': [{ w: 60, r: 1 }] })); ok(s(W, 'pull@4') === 'done' && s(W, 'pull@5') === 'now' && s(W, 'dips@4') === 'done' && W.total === 0, 'sky: pull-ups and dips count the kilos on the belt, not in the total', W.best);
+  const lb = K.read(H({ 'bench-press': [{ w: 225 * LB, r: 1 }] }), { unit: 'lb' }); ok(s(lb, 'bench@3') === 'done' && lb.best.bench === 225, 'sky: 225 lb is 225 lb', lb.best);
+  ok(s(K.read({ ex: {} }, { variants: { 'front-lever': { v: 'pistol-squat', n: 8 } } }), 'pistol-squat') === 'done', 'sky: the skills of Past lifts count');
+  const D = freshData(E); D.past = { at: T0, bw: 80, sex: 'm', lifts: { 'bench-press': { w: 120, r: 1 } } }; ok(s(K.read(E.derive(D, T0 + DAY)), 'bench@4') === 'done', 'sky: a past lift lights its stars');
+  const X = { K, R, w: 390, h: 844, top: 130, bottom: 110, esc: (x) => String(x), pic: (n) => `<img src="${n.ex}">` }, clean = (html, what) => ok(html.length > 200 && !/undefined|NaN|null|Infinity/.test(html), `sky: ${what} is drawn`, (html.match(/.{40}(undefined|NaN|null|Infinity)/) || [''])[0]);
+  for (const g of K.groups) clean(starsHtml(X, g), g); clean(mapHtml(X), 'the big map'); clean(mapDots(K, R), 'the small map');
+}
+{ // the levels of the ready-made splits (levels.js)
+  const order = Object.keys(EXPERIENCE), at = (id, lv) => LEVELS[id][lv], sets = (v) => v.workouts.flatMap((w) => w.items).reduce((a, i) => a + i[2], 0) * v.days / v.workouts.length;
+  ok(order.join() === 'noob,inter,pro,hacker' && freshData(E).routines.every((r) => hasLevels(r) && order.every((lv) => LEVELS[r.id][lv])) && Object.keys(LEVELS).length === freshData(E).routines.length, 'every split has the four levels');
+  const owner = {}; for (const id in LEVELS) for (const lv of order) for (const w of at(id, lv).workouts) { ok((owner[w.id] ||= id) === id, 'a workout belongs to one split ' + w.id); }
+  for (const id in LEVELS) order.forEach((lv, k) => {
+    const v = at(id, lv); ok(new Set(v.workouts.map((w) => w.id)).size === v.workouts.length && v.days >= 2 && v.days <= 6, 'workouts and days ' + id + lv);
+    if (k) ok(sets(v) > sets(at(id, order[k - 1])) && v.days >= at(id, order[k - 1]).days, `more work each level ${id} ${lv}`, [sets(at(id, order[k - 1])), sets(v)]);
+    if (!/run|mob/.test(id)) { const t = E.tally(v.workouts.flatMap((w) => w.items.map(([ex, , n]) => ({ ex, planned: n, sets: [] }))), 'parts'); ok(['chest', 'lats', 'quads', 'glutes', 'hamstrings', 'calves', 'abs'].every((p) => t[p]?.planned >= 1), 'every big muscle ' + id + lv, t); }
+  });
+  for (const lv of order) for (const lift of ['squat', 'bench-press', 'deadlift']) ok(at('r-pl', lv).workouts.some((w) => w.items[0][0] === lift), 'powerlifting starts with ' + lift + ' ' + lv);
+  // every change of level, followed or not: no lost workout, no empty day, history and own workouts kept
+  for (const from of order) for (const to of order) for (const id of Object.keys(LEVELS)) {
+    const d = applyPlan(freshData(E), ['powerlifting', 'cardio'], 5, E, { gear: ['gym'], experience: from }), s = d.routines.find((r) => r.id === id), days = s.days.map(Boolean).join(), on = d.plan.includes(id), what = `${id} ${from} to ${to}`;
+    ok(s.level === from && !changedByHand(d, s, E), 'new plan: level known ' + what);
+    d.workouts.push({ id: 'own', name: 'Own', items: [{ ex: 'squat', scheme: 'heavy', sets: 9 }] }); s.workouts.push('own');
+    const other = d.routines.find((r) => r !== s); other.workouts.push(s.workouts[0]);
+    const shared = JSON.stringify(d.workouts.find((w) => w.id === s.workouts[0]).items);
+    setLevel(d, s, to, E);
+    const known = new Set(d.workouts.map((w) => w.id)), v = at(id, to);
+    ok(d.workouts.length === known.size && d.routines.every((r) => r.workouts.every((x) => known.has(x)) && r.days.every((x) => !x || r.workouts.includes(x))), 'no lost workout ' + what);
+    ok(s.level === to && s.workouts.join() === [...v.workouts.map((w) => w.id), 'own'].join() && !changedByHand(d, s, E), 'right workouts ' + what, s.workouts);
+    ok(on ? s.days.map(Boolean).join() === days : s.days.filter(Boolean).length === levelDays(id, to), 'days ' + what, s.days);
+    ok(JSON.stringify(d.workouts.find((w) => w.id === other.workouts.at(-1)).items) === shared && other.workouts.at(-1) !== s.workouts[0], 'a shared workout stays in the other split ' + what);
+    d.workouts.find((w) => w.id === s.workouts[0]).items[0].sets = 11; ok(changedByHand(d, s, E), 'a change is seen ' + what);
+    ok(migrate(JSON.parse(JSON.stringify(d)), E).v === DATA_VERSION && readBackup(JSON.stringify({ app: 'ironvolt', data: d }), E), 'backup works ' + what);
+  }
+  { const d = applyPlan(freshData(E), ['powerlifting'], 3, E, { experience: 'noob' }), s = d.routines.find((r) => r.id === 'r-pl'); s.fixed = true; setLevel(d, s, 'inter', E); ok(!s.fixed && s.days.filter(Boolean).length === 3, 'too few locked days: flexible'); }
+  // Find a plan: labels, filters and a deleted split that comes back
+  ok(PROGRAMS.every((P) => EXPERIENCE[P.level] && P.goals.length && P.goals.every((g) => GOALS[g])), 'every program has a level and goals');
+  for (const lv of order) {
+    const every = findPlans(lv); ok(every.length === Object.keys(LEVELS).length + PROGRAMS.filter((P) => P.level === lv).length && every.every((x) => x.goals?.length && x.goals.every((g) => GOALS[g])), 'no goal: every plan of the level ' + lv);
+    for (const g of Object.keys(GOALS)) { const l = findPlans(lv, [g], 4); ok(l.length >= 1 && l.every((x) => x.goals.includes(g)), 'a plan for ' + g + ' ' + lv, l.map((x) => x.id)); }
+    ok(findPlans(lv, ['powerlifting']).some((x) => x.id === 'pw2') === (lv === 'pro'), 'PW2.0 is a Pro program ' + lv);
+  }
+  ok(findPlans('pro', ['powerlifting', 'bodybuilding'], 5)[0].id === 'pw2' && findPlans('noob', ['strength', 'cardio'], 3).some((x) => x.id === 'r-run'), 'the most goals in common first');
+  { const d = applyPlan(freshData(E), ['strength'], 3, E, { experience: 'inter' }); d.routines = d.routines.filter((r) => r.id !== 'r-bb'); d.workouts = d.workouts.filter((w) => !/^w-bb/.test(w.id));
+    const s = starter(d, 'r-bb'); ok(!d.routines.includes(s) && starter(d, 'r-ppl') === d.routines.find((r) => r.id === 'r-ppl'), 'a split of the user is kept, a deleted one is made again'); d.routines.push(s); setLevel(d, s, 'pro', E);
+    ok(s.workouts.length === 5 && s.workouts.every((id) => d.workouts.some((w) => w.id === id)) && s.days.filter(Boolean).length === 5, 'the deleted split is complete again', s); }
+  const old = (experience) => migrate({ ...freshData(E), v: 6, profile: { ...freshData(E).profile, experience } }, E); ok(old('pro').profile.experience === 'inter' && old('noob').profile.experience === 'noob' && old('hacker').profile.experience === 'hacker' && old(null).profile.experience === null, 'version 6 to 7: the old Pro is Intermediate');
+  ok(old('pro').workouts.length === freshData(E).workouts.length && old('pro').routines.every((r) => !r.level), 'version 6 to 7: workouts are left alone');
+  for (const g of choices) for (let n = 2; n <= 6; n++) for (const experience of order) { const d = applyPlan(freshData(E), g, n, E, { experience }); ok(E.weekLength(d) === n && E.nextUp(d), 'plan of a level ' + g.join('+') + n + experience); }
+}
 const all = [...E.exercises.values()], stretch = all.filter((e) => e.category === 'mobility');
 ok(all.length > 200 && all.every((e) => e.main.length || stretch.includes(e)), 'every exercise has a main muscle', all.filter((e) => !e.main.length).map((e) => e.id));
 ok(all.every((e) => [...e.main, ...e.helps, ...e.minor].every((p) => PARTS[p] || p === 'cardio') && new Set([...e.main, ...e.helps, ...e.minor]).size === e.main.length + e.helps.length + e.minor.length), 'known muscles, each one once');
@@ -449,9 +518,22 @@ ok(tier_(226.4, 1).tier === 5 && tier_(226, 1).tier === 4 && tier_(80, 1).tier =
 // step 6: the weight goes up only when the next one is possible
 const raise = sug([S(0, [['lateral-raise', 'highrep', R(8, 15, 15, 15)]])], 'lateral-raise', 'highrep', 3); ok(raise.weight === 8 && raise.aim.join() === '16,16,16', '8 to 10 kg is too big a jump: more reps', [raise.weight, raise.aim]);
 ok(sug([S(0, [['lateral-raise', 'highrep', R(8, 20, 20, 20)]])], 'lateral-raise', 'highrep', 3).weight === 10, 'at 20 reps the weight goes up');
-const pu = sug([S(0, [['push-up', 'bodyweight', R(null, 15, 15, 15)]])], 'push-up', 'bodyweight', 3); ok(pu.aim.join() === '16,16,16' && E.nextVersion('push-up', D([])) === 'decline-push-up', 'push-ups: one more rep, or the harder version', pu.aim);
-ok(E.nextVersion('negative-pull-up', { profile: { gear: ['bars'] } }) === 'pull-up' && E.nextVersion('pistol-squat', D([])) === null && T_ladders(), 'harder version with the equipment');
-function T_ladders() { return TUNING.ladders.flat().every((id) => E.getEx(id)); }
+const pu = sug([S(0, [['push-up', 'bodyweight', R(null, 15, 15, 15)]])], 'push-up', 'bodyweight', 3); ok(pu.aim.join() === '16,16,16' && E.nextVersion('push-up', D([])) === 'diamond-push-up' && pu.ready === 15, 'push-ups: one more rep, or the harder version', pu.aim);
+ok(E.nextVersion('negative-pull-up', { profile: { gear: ['bars'] } }) === 'pull-up' && E.nextVersion('pistol-squat', D([])) === null, 'harder version with the equipment');
+// the skill tree: the next step when every set reaches its goal
+{
+  const park = { profile: { gear: ['bars'] } }, none = { profile: { gear: [] } }, gym = D([]), next = (id, d = gym) => E.nextVersion(id, d);
+  for (const [id, d, to] of [['wall-push-up', none, 'knee-push-up'], ['diamond-push-up', none, 'decline-push-up'], ['decline-push-up', none, 'archer-push-up'], ['bodyweight-squat', none, 'forward-lunge'], ['forward-lunge', none, 'step-down'], ['step-down', none, 'single-leg-box-squat'], ['single-leg-box-squat', none, 'assisted-pistol-squat'], ['bench-dip', park, 'negative-dip'], ['negative-dip', park, 'dip'],
+    ['negative-dip', gym, 'assisted-dip'], ['bench-dip', none, null], ['negative-pull-up', gym, 'assisted-pull-up'], ['dead-hang', park, 'scapular-pull-up'], ['doorway-row', none, null], ['doorway-row', park, 'inverted-row'], ['wall-walk', none, 'wall-handstand'], ['calf-raise', none, 'single-leg-calf-raise'], ['plank', none, 'hollow-body-hold'],
+    ['hollow-rock', none, 'dragon-flag-tuck'], ['lying-hamstring-walkout', none, 'towel-hamstring-curl'], ['lying-hamstring-walkout', gym, 'towel-hamstring-curl'], ['towel-hamstring-curl', none, null], ['towel-hamstring-curl', gym, 'nordic-hamstring-curl'], ['wide-push-up', none, 'diamond-push-up'], ['weighted-dip', gym, null], ['bench-press', gym, null]]) ok(next(id, d) === to, `next step of ${id}`, next(id, d));
+  const ready = (ex, scheme, sets) => sug([S(0, [[ex, scheme, sets]])], ex, scheme, 3, { ...KG, bodyweight: 75 }).ready;
+  ok(ready('pull-up', 'bodyweight', R(null, 10, 10, 10)) === 10 && !ready('pull-up', 'bodyweight', R(null, 12, 10, 9)) && !ready('pull-up', 'bodyweight', R(null, 12, 12)), 'ready: the goal on every planned set');
+  ok(ready('plank', 'hold', [{ s: 60 }, { s: 60 }, { s: 62 }]) === 60 && !ready('plank', 'hold', [{ s: 60 }, { s: 60 }, { s: 50 }]), 'ready: seconds for a hold');
+  ok(!ready('assisted-pull-up', 'bodyweight', R(30, 12, 12, 12)) && ready('assisted-pull-up', 'bodyweight', R(5, 12, 12, 12)) === 12, 'ready: only once the machine hardly helps');
+  ok(!ready('weighted-dip', 'low', R(10, 8, 8, 8)) && !ready('bench-press', 'heavy', R(60, 15, 15, 15, 15)), 'with a weight, the weight goes up instead');
+  ok(E.getEx('negative-dip').scheme === 'slow' && ready('negative-dip', 'slow', R(null, 5, 5, 5)) === 5, 'negatives: 3 to 5 slow reps, then the next step');
+  for (const B of Object.values(TREE)) ok((!B.then || TREE[B.then]) && B.steps.every(([, goal]) => goal > 0), 'branch of the tree ' + B.name);
+}
 // the boss of a harder version: a real weight the first time, then one rep more than last time
 {
   const KB = { ...KG, bodyweight: 75 }, goal = (ex, from, sessions, st = KB) => { const d = D(sessions, { settings: st }); return E.bossGoal({ ex, type: 'harder', from }, d, E.derive(d, T0 + 20 * DAY), T0 + 20 * DAY); };
@@ -639,6 +721,28 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
   ok(s1.parts.quads.level > s0.parts.quads.level && s1.parts.quads.peak >= s1.parts.quads.level && s1.player.level > 1 && s1.traits.strength.level > 1, 'past: levels come back', s1.parts.quads);
   ok(s1.ex.squat.best === 140 && E.suggest('squat', { ex: 'squat', scheme: 'heavy' }, s1, KG).weight >= 100, 'past: the weights start from the max');
   ok(!!s1.unlocked['squat-kg140'] || Object.keys(s1.unlocked).some((k) => k.startsWith('squat')), 'past: strength skills unlocked');
+}
+// ---- body weight skills: the variant follows what the person can do, never the level ----
+{
+  const V = E.T.variants, all = () => true;
+  for (const [k, L] of Object.entries(V)) { ok(L.steps.length > 1 && L.steps.every(([x, n, g]) => x && n && g >= L.start) && ['sec', 'reps'].includes(L.unit), 'skill ladder ' + k); ok(new Set(L.steps.map(([x]) => x)).size === L.steps.length, 'skill ladder: each variant once ' + k); }
+  const v = (id, mine) => E.variantNow(id, mine, all);
+  ok(v('planche').ex === 'planche-lean' && v('planche').work === V.planche.start, 'skill: nothing yet, the first variant');
+  ok(v('planche', { v: 'planche', n: 8 }).ex === 'planche' && !v('planche', { v: 'planche', n: 30 }).next, 'skill: the full one stays the full one');
+  const up = v('front-lever', { v: 'front-lever-tuck', n: 20 }); ok(up.ex === 'front-lever-advanced-tuck' && up.moved && up.work === V['front-lever'].start, 'skill: goal reached, next variant from its start', up);
+  const stay = v('front-lever', { v: 'front-lever-tuck', n: 10 }); ok(stay.ex === 'front-lever-tuck' && stay.work === 7 && stay.next[0] === 'front-lever-advanced-tuck', 'skill: the hold gets longer first', stay);
+  ok(v('front-lever', { v: 'front-lever-tuck' }).ex === 'front-lever-tuck', 'skill: no best given, the same variant');
+  ok(E.variantNow('dragon-flag', { v: 'dragon-flag', n: 3 }, (x) => /tuck/.test(x)).ex === 'dragon-flag-advanced-tuck', 'skill: a variant that is not possible gives the hardest easier one');
+  ok(E.variantNow('dragon-flag', { v: 'dragon-flag', n: 3 }, () => false) === null, 'skill: nothing possible');
+  const cali = (level, variants) => { const d = applyPlan(freshData(E), ['calisthenics'], 4, E, { gear: ['bars'], experience: level }); if (variants) setVariants(d, variants, E); return d; };
+  const has = (d, id) => d.workouts.some((w) => w.items.some((i) => i.ex === id));
+  ok(has(cali('hacker'), 'pistol-squat') && !has(cali('hacker', { pistol: { v: 'assisted-pistol-squat', n: 3 } }), 'pistol-squat') && has(cali('hacker', { pistol: { v: 'assisted-pistol-squat', n: 3 } }), 'assisted-pistol-squat'), 'skill: a Hacker without a pistol squat gets the assisted one');
+  ok(has(cali('pro', { pistol: { v: 'pistol-squat', n: 4 } }), 'pistol-squat') && has(cali('pro', { handstand: { v: 'handstand-push-up', n: 4 } }), 'handstand-push-up'), 'skill: a Pro gets the full variants already mastered');
+  const d = cali('hacker'), one = d.workouts.find((w) => w.items.some((i) => i.ex === 'pistol-squat')); one.items.pop(); const before = JSON.stringify(d.workouts); setVariants(d, { pistol: { v: 'assisted-pistol-squat', n: 3 } }, E);
+  ok(JSON.stringify(d.workouts.find((w) => w.id === one.id)) === JSON.stringify(JSON.parse(before).find((w) => w.id === one.id)) && d.profile.variants.pistol, 'skill: a split changed by hand stays as it is');
+  setVariants(d, {}, E); ok(!('variants' in d.profile), 'skill: removed');
+  const bad = JSON.parse(JSON.stringify({ app: 'ironvolt', data: { ...cali('pro'), profile: { ...cali('pro').profile, variants: { planche: { v: 'nope' }, x: { v: 'y' }, pistol: { v: 'pistol-squat', n: 5 } } } } })), back = readBackup(JSON.stringify(bad), E);
+  ok(JSON.stringify(back.profile.variants) === '{"pistol":{"v":"pistol-squat","n":5}}', 'skill: a damaged one is dropped from a backup', back.profile.variants);
 }
 // tags of the exercise list
 {

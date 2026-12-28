@@ -1,12 +1,13 @@
 // Saves everything on the phone (IndexedDB) and handles backup files.
-import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, EXPERIENCE, INSTEAD, EASIER } from './config.js';
+import { STARTER_WORKOUTS, STARTER_SPLITS, STARTER_PLAN, GOALS, SPLIT_GOALS, INSTEAD, EASIER } from './config.js';
 import { dayKey, spread, canDo, weekKey } from './engine.js';
 import { PW2 } from './programs.js';
+import { LEVELS } from './levels.js';
 export { canDo };
 
 // 'ironvolt' is the first name of the app. It stays here and in the backup files: another name would lose the data already on the phones.
 const DB = 'ironvolt', STORE = 'kv', KEY = 'data';
-export const DATA_VERSION = 6;
+export const DATA_VERSION = 7;
 
 const starterSplit = ({ id, name, workouts, days, fixed }) => ({ id, name, workouts: [...workouts], days: days.map((n) => workouts[n - 1] || null), fixed: !!fixed });
 // The training days of a flexible split get its workouts in order, from Monday. Used as its normal week, and as the starting point when its days get locked.
@@ -42,7 +43,8 @@ function bestDays(free, n) {
 }
 // The splits and days suggested for these goals: [{ split, days: [0 = rest, 1 = first workout..., 7 times] }]
 // when: a number of days a week, or the days themselves (0 = Monday), which are then all used.
-export function suggestPlan(goals, when) {
+// level: the experience, it can change the split and its number of workouts.
+export function suggestPlan(goals, when, level) {
   const free = Array.isArray(when) ? [...when].sort((a, b) => a - b) : null, total = free ? free.length : when;
   const list = goals.map((id) => GOALS[id]).filter(Boolean), part = (type, share) => ({ type, share, n: 0, at: [] });
   const lifts = list.filter((g) => g.type === 'lift'), parts = [];
@@ -68,44 +70,101 @@ export function suggestPlan(goals, when) {
   });
   return parts.map((p) => {
     const g = p.type === 'lift' ? lifts.find((x) => x.first) || lifts.find((x) => !x.highrep) || lifts[0] : Object.values(GOALS).find((x) => x.type === p.type);
-    const split = g.splits[Math.min(g.splits.length, p.at.length) - 1], size = STARTER_SPLITS.find((s) => s.id === split).workouts.length, days = Array(7).fill(0);
+    const splits = g[level] || g.splits, split = splits[Math.min(splits.length, p.at.length) - 1], size = (LEVELS[split][level] || STARTER_SPLITS.find((s) => s.id === split)).workouts.length, days = Array(7).fill(0);
     p.at.forEach((day, i) => { days[day] = i % size + 1; });
     return { split, days, highrep: p.type === 'lift' && lifts.every((x) => x.highrep) };
   });
 }
-// Changes the ready-made workouts to fit the equipment and the experience.
-function fitWorkouts(workouts, engine, { gear, experience }) {
-  const x = EXPERIENCE[experience];
+// Changes the ready-made workouts to fit the equipment, and gives a Noob easier exercises.
+// variants: the body weight skills of Past lifts (TUNING.variants): the variant the person can do, whatever the level of the plan.
+function fitWorkouts(workouts, engine, { gear, experience, variants }) {
+  const skillOf = (id) => Object.entries(engine.T.variants).find(([k, L]) => variants?.[k] && !L.base?.includes(id) && L.steps.some(([x]) => x === id));
   for (const w of workouts) {
     const items = [];
     w.items.forEach((i, at) => {
       const free = (id) => engine.getEx(id) && canDo(engine.getEx(id), gear) && !items.some((y) => y.ex === id) && !w.items.some((y, k) => k > at && y.ex === id && canDo(engine.getEx(id), gear));
       const easy = (id) => (experience === 'noob' && EASIER[id]?.find(free)) || id;
+      const skill = skillOf(i.ex), now = skill && engine.variantNow(skill[0], variants[skill[0]], (id) => id === i.ex ? canDo(engine.getEx(id), gear) : free(id));
+      if (now) { items.push({ ...i, ex: now.ex, scheme: now.ex === i.ex ? i.scheme : engine.getEx(now.ex).scheme }); return; }
       const ex = canDo(engine.getEx(i.ex), gear) ? easy(i.ex) : [i.ex, ...(INSTEAD[i.ex] || [])].filter(free).map(easy).find(free);
       if (!ex) return;
       const e = engine.getEx(ex), keep = ex === i.ex || engine.T.schemes[i.scheme].fits.includes(e.type) && i.scheme === 'highrep';
       items.push({ ...i, ex, scheme: keep ? i.scheme : e.scheme });
     });
-    items.forEach((i, at) => {
-      const s = engine.T.schemes[i.scheme];
-      if (x?.sets && s.unit === 'reps' && !(at >= x.firstOnly)) i.sets = Math.max(2, (i.sets || s.sets) + x.sets);
-    });
     w.items = items;
   }
+}
+// ---- LEVEL OF A READY-MADE SPLIT (levels.js) ------------------------------------------
+export const hasLevels = (s) => !!LEVELS[s.id] && !(s.weeks?.length > 1);
+export const levelDays = (id, level) => LEVELS[id][level].days;
+const highrepOnly = (goals = []) => { const l = goals.map((g) => GOALS[g]).filter((g) => g?.type === 'lift'); return l.length > 0 && l.every((g) => g.highrep); };
+const lighter = (list, scheme) => list.forEach((w) => w.items.forEach((i) => { if (i.scheme === 'heavy') i.scheme = scheme; }));
+// The workouts of a split for this level, with the equipment and the goals of the profile.
+export function versionOf(id, level, engine, profile) {
+  const list = LEVELS[id][level].workouts.map((w) => ({ id: w.id, name: w.name, items: w.items.map(([ex, scheme, sets]) => ({ ex, scheme, sets })) }));
+  fitWorkouts(list, engine, { gear: profile.gear || ['gym'], experience: level, variants: profile.variants });
+  if (highrepOnly(profile.goals) && id !== 'r-pl') lighter(list, 'mid');
+  return list;
+}
+const baseIds = (id) => new Set([...Object.values(LEVELS[id]).flatMap((v) => v.workouts.map((w) => w.id)), ...STARTER_SPLITS.find((s) => s.id === id).workouts]);
+// Did the user change the workouts of this split since it got its level? Splits from before the levels count as changed.
+export function changedByHand(data, s, engine) {
+  const same = (a, b) => a && a.name === b.name && JSON.stringify(a.items.map((i) => [i.ex, i.scheme, i.sets])) === JSON.stringify(b.items.map((i) => [i.ex, i.scheme, i.sets]));
+  return !s.level || versionOf(s.id, s.level, engine, data.profile).some((w) => !s.workouts.includes(w.id) || !same(data.workouts.find((x) => x.id === w.id), w));
+}
+// The body weight skills of Past lifts changed: the ready-made splits that nobody changed by hand get the right variants.
+export function setVariants(data, variants, engine) {
+  const auto = data.routines.filter((s) => hasLevels(s) && !changedByHand(data, s, engine));
+  if (Object.keys(variants).length) data.profile.variants = variants; else delete data.profile.variants;
+  for (const s of auto) if (changedByHand(data, s, engine)) setLevel(data, s, s.level, engine);
+}
+// Gives a ready-made split the version of this level. The user's own workouts in it stay, and so do its training days (a split not followed gets the days that suit the level).
+export function setLevel(data, s, level, engine) {
+  const list = versionOf(s.id, level, engine, data.profile), old = baseIds(s.id), others = data.routines.filter((r) => r !== s);
+  // A workout also used in another split stays there as it is, as a copy.
+  for (const id of old) {
+    const w = data.workouts.find((x) => x.id === id), users = others.filter((r) => r.workouts.includes(id));
+    if (!w || !users.length) continue;
+    const copy = { ...JSON.parse(JSON.stringify(w)), id: `${id}-${Math.random().toString(36).slice(2, 8)}` }, swap = (l) => l.forEach((x, i) => { if (x === id) l[i] = copy.id; });
+    data.workouts.push(copy);
+    for (const r of users) [r.workouts, r.days, ...(r.weeks || [])].forEach(swap);
+  }
+  const at = data.workouts.findIndex((w) => old.has(w.id)), rest = data.workouts.filter((w) => !old.has(w.id));
+  rest.splice(at < 0 ? rest.length : Math.min(at, rest.length), 0, ...list); data.workouts = rest;
+  s.workouts = [...list.map((w) => w.id), ...s.workouts.filter((id) => !old.has(id))]; s.level = level;
+  if (!data.plan.includes(s.id)) { const n = LEVELS[s.id][level].days, on = spread(n); s.days = [0, 1, 2, 3, 4, 5, 6].map((i) => on.includes(i)); delete s.want; }
+  if (s.fixed && s.days.filter(Boolean).length < s.workouts.length) s.fixed = false; // not enough locked days for all the workouts: in order instead
+  refill(s);
+  return s;
+}
+// ---- FIND A PLAN ------------------------------------------------------------------------
+// The ready-made splits (one version per level) and the programs of this level, for these goals (none: all of them).
+// Best first: the most goals in common, then the number of days closest to what the user can train.
+export function findPlans(level, goals = [], days = 0) {
+  const all = [...STARTER_SPLITS.map((s) => ({ id: s.id, name: s.name, goals: SPLIT_GOALS[s.id], days: LEVELS[s.id][level].days, workouts: LEVELS[s.id][level].workouts.map((w) => w.name) })),
+    ...PROGRAMS.filter((P) => P.level === level).map((P) => ({ id: P.id, name: P.name, goals: P.goals, days: Math.max(...P.weeks.map((w) => w.filter(Boolean).length)), weeks: P.weeks.length, program: P }))];
+  const common = (x) => goals.filter((g) => x.goals.includes(g)).length, first = (x) => (goals.includes(x.goals[0]) ? 0 : 1), far = (x) => (days ? Math.abs(x.days - days) : 0);
+  return all.filter((x) => !goals.length || common(x)).sort((a, b) => common(b) - common(a) || first(a) - first(b) || far(a) - far(b));
+}
+// A ready-made split of the user, or a new copy when it was deleted (its workouts come with setLevel).
+export function starter(data, id) {
+  const have = data.routines.find((r) => r.id === id); if (have) return have;
+  const s = starterSplit(STARTER_SPLITS.find((x) => x.id === id)); s.workouts = []; s.days = Array(7).fill(null);
+  return s;
 }
 // Gives a new user the ready-made splits, with the suggested ones planned on the right days.
 // me: { gear, experience }
 export function applyPlan(data, goals, when, engine, me = {}) {
-  const fresh = freshData(engine), plan = suggestPlan(goals, when);
+  const fresh = freshData(engine), level = LEVELS['r-ppl'][me.experience] ? me.experience : null, plan = suggestPlan(goals, when, level);
   data.workouts = fresh.workouts; data.routines = fresh.routines; data.plan = plan.map((p) => p.split);
   data.profile.goals = [...goals]; data.profile.days = Array.isArray(when) ? when.length : when;
   data.profile.free = Array.isArray(when) ? [0, 1, 2, 3, 4, 5, 6].map((i) => when.includes(i)) : null; data.profile.byHand = false; // see week.js
   data.profile.gear = [...(me.gear || ['gym'])]; data.profile.experience = me.experience || null;
-  fitWorkouts(data.workouts, engine, data.profile);
+  if (level) data.routines.forEach((s) => setLevel(data, s, level, engine)); else fitWorkouts(data.workouts, engine, data.profile);
   for (const p of plan) {
     const s = data.routines.find((r) => r.id === p.split);
     s.days = p.days.map((n) => s.workouts[n - 1] || null);
-    if (p.highrep) data.workouts.filter((w) => s.workouts.includes(w.id)).forEach((w) => w.items.forEach((i) => { if (i.scheme === 'heavy') i.scheme = 'highrep'; }));
+    if (p.highrep && !level) lighter(data.workouts.filter((w) => s.workouts.includes(w.id)), 'highrep');
   }
   return data;
 }
@@ -161,8 +220,11 @@ export function migrate(d, engine) {
   if (d.v < 3) d = toVersion3(d, engine);
   if (d.v < 4) d = toVersion4(d, engine);
   if (d.v < 5) d = toVersion5(d);
-  return d.v < 6 ? toVersion6(d) : d;
+  if (d.v < 6) d = toVersion6(d);
+  return d.v < 7 ? toVersion7(d) : d;
 }
+// Version 7: four levels instead of three. The old Pro ("Trains often") is the new Intermediate: same workouts, same first weights.
+const toVersion7 = (d) => ({ ...d, v: 7, profile: d.profile?.experience === 'pro' ? { ...d.profile, experience: 'inter' } : d.profile });
 // Version 6: the cable triceps kickback has its own exercise. Programs already started pointed to the dumbbell one. Logged workouts stay as they are.
 function toVersion6(d) {
   const old = (i) => i.ex === 'tricep-kickback' && /cable triceps kickback/i.test(i.rx?.name || '');
@@ -271,6 +333,7 @@ export function readBackup(text, engine) {
   }
   try { d = migrate(d, engine); } catch { throw new Error('This backup is damaged.'); }
   if (d.past != null && !(d.past.at > 0 && d.past.bw > 0 && d.past.lifts && typeof d.past.lifts === 'object')) d.past = null; // past lifts (TUNING.past): dropped if damaged
+  if (d.profile?.variants) d.profile.variants = Object.fromEntries(Object.entries(Object(d.profile.variants)).filter(([k, x]) => engine.T.variants[k]?.steps.some(([v]) => v === x?.v) && (x.n == null || x.n > 0)));
   if (!Array.isArray(d.plan) || d.routines.some((r) => !Array.isArray(r.workouts) || !Array.isArray(r.days))) throw new Error('This backup is damaged.');
   return { ...base, ...d, settings: { ...base.settings, ...d.settings }, profile: { ...base.profile, ...d.profile } };
 }

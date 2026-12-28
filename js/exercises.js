@@ -121,7 +121,7 @@ const ROWS = [
   ["sumo-deadlift", "Sumo Deadlift", "weight", "Barbell", "glutes,hamstrings", "quads,adductors,lowerback,uppertraps,forearms", "power_lower", "abs,calves"],
   ["trap-bar-deadlift", "Trap Bar Deadlift", "weight", "Barbell", "quads,glutes", "adductors,hamstrings,lowerback,uppertraps,forearms", "power_lower", "abs,calves"],
   ["lying-leg-curl", "Lying Leg Curl", "weight", "Machine", "hamstrings", "", "isolation", "calves"],
-  ["nordic-hamstring-curl", "Nordic Hamstring Curl", "body", "Bodyweight", "hamstrings", "", "bodyweight", "calves"],
+  ["nordic-hamstring-curl", "Nordic Hamstring Curl", "body", "Machine", "hamstrings", "", "bodyweight", "calves"],
   ["single-leg-romanian-deadlift", "Single-Leg Romanian Deadlift", "weight", "Dumbbell", "hamstrings", "glutes,adductors,lowerback", "balance", "forearms,abs"],
   ["reverse-lunge", "Reverse Lunge", "weight", "Dumbbell", "quads,glutes", "adductors,hamstrings", "accessory"],
   ["split-squat", "Split Squat", "weight", "Dumbbell", "quads,glutes", "adductors,hamstrings", "accessory"],
@@ -398,7 +398,10 @@ const ROWS = [
   ["dragon-flag-one-leg", "One-Leg Dragon Flag", "body", "Bodyweight", "abs", "obliques,lats", "bodyweight"],
   ["dragon-flag-straddle", "Straddle Dragon Flag", "body", "Bodyweight", "abs", "obliques,lats", "bodyweight"],
   ["dragon-flag-negative", "Dragon Flag Negative", "body", "Bodyweight", "abs", "obliques,lats", "bodyweight"],
-  ["overhead-triceps-stretch", "Overhead Triceps Stretch", "hold", "Bodyweight", "triceps", "lats", "mobility"]
+  ["overhead-triceps-stretch", "Overhead Triceps Stretch", "hold", "Bodyweight", "triceps", "lats", "mobility"],
+  ["negative-dip", "Negative Dip", "body", "Bodyweight", "triceps,chest", "frontdelt", "bodyweight"],
+  ["wall-handstand", "Wall Handstand", "hold", "Wall", "frontdelt", "sidedelt,triceps,uppertraps", "hold", "abs"],
+  ["bottle-pack-rear-delt-raise", "Bottle Pack Rear Delt Raise", "weight", "Home Weight", "reardelt", "lowertraps,rotatorcuff", "isolation"]
 ];
 
 // Added for this app: they have no illustration, the body map is shown instead.
@@ -608,6 +611,9 @@ export const OWN_ART = {
   'box-squat': { frames: 22, size: [150, 124], seconds: 3.6 },
   'bench-dip': { frames: 16, size: [154, 116], seconds: 2.6 },
   'chair-dip': { frames: 16, size: [154, 116], seconds: 2.6 },
+  'negative-dip': { frames: 16, size: [104, 128], seconds: 6.35 },
+  'wall-handstand': { frames: 16, size: [110, 132], seconds: 4 },
+  'bottle-pack-rear-delt-raise': { frames: 16, size: [146, 126], seconds: 2.9 },
   'wall-slide': { frames: 16, size: [118, 122], seconds: 2.6 },
   'neck-flexion-extension': { frames: 25, size: [114, 134], seconds: 4 },
   'barbell-floor-press': { frames: 16, size: [144, 102], seconds: 2.6 },
