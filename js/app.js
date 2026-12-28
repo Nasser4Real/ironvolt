@@ -579,7 +579,7 @@ V.live = () => {
     let count = 0;
     const boss = it.boss, fought = boss && E.bossResult({ ...it, sets: it.sets.filter((s) => s.done) });
     return `<section class="card work ${n === open ? 'now' : ''} ${it.sets.every((s) => s.done) ? 'complete' : ''}">
-      <div class="ex">${img(e)}<div class="grow"><div class="between"><b>${rxTags(it)}${esc(exName(it, e))}</b>${btn('itemMenu', '•••', 'dots', `data-n="${n}" aria-label="Options for ${esc(e.name)}"`)}</div>
+      <div class="ex tap" data-a="go" data-to="exercise" data-id="${esc(it.ex)}">${img(e)}<div class="grow"><div class="between"><b>${rxTags(it)}${esc(exName(it, e))}</b>${btn('itemMenu', '•••', 'dots', `data-n="${n}" aria-label="Options for ${esc(e.name)}"`)}</div>
       <span class="target">${fmtTarget(g)}${arrow(g)}</span>${rxLine(g)}<small class="dim">${last ? `Last: ${fmtSets(e, last.sets)}` : g.why}</small>
       ${g.aim ? `<small class="accent">Aim: ${g.aim.join(', ')} ${UNIT[g.unit]}</small>` : last ? `<small class="accent">${g.why}</small>` : ''}</div></div>
       ${boss ? `<div class="bossline ${fought.win ? 'won' : ''}">${icon('skull', 26)}<span class="grow"><b>${bossName(boss, it.met || fought.tried)}</b><small>${bossGoalText(boss)}</small></span>${fought.win ? '<small class="when">Defeated</small>' : it.met ? '' : btn('fight', 'FIGHT', 'fight', `data-n="${n}"`)}</div>` : ''}
