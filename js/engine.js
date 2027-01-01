@@ -231,37 +231,78 @@ export function createEngine(overrides = {}, custom = []) {
     const best = Object.keys(n).reduce((a, b) => (n[b] > n[a] ? b : a));
     return w.kind in n ? w.kind : n[best] ? best : 'strength';
   }
-  // A split of several weeks: s.weeks holds the days of each week, s.start is the Monday of week 1 (dayKey). After the last week it starts again.
-  // s.days is always the week of today (syncWeeks), so everything that reads s.days sees the current week.
-  const firstDay = (s) => weekStart(new Date(`${s.start}T12:00`).getTime());
-  const weeksIn = (s, t) => (s.weeks?.length > 1 && s.start ? Math.round((weekStart(t) - firstDay(s)) / (7 * DAY)) : 0); // under 0: it starts later
-  const weekNo = (s, t = Date.now()) => Math.max(0, weeksIn(s, t)) % (s.weeks?.length || 1);
-  const waiting = (s, t = Date.now()) => weeksIn(s, t) < 0;
-  const daysAt = (s, t) => (s.weeks?.length > 1 ? (waiting(s, t) ? [] : s.weeks[weekNo(s, t)]) : s.days);
-  // When the current run through the weeks began. s.began: the moment it was started again by hand. After the last week a new run begins by itself.
-  function runFrom(s, now = Date.now()) {
-    const n = s.weeks?.length || 1, laps = Math.floor(Math.max(0, weeksIn(s, now)) / n);
-    return Math.max(s.began || 0, laps ? shiftDay(firstDay(s), laps * n * 7) : 0);
+  // A split of several weeks: s.weeks holds the days of each week, s.start is the Monday it starts (dayKey). After the last week it starts again.
+  // The weeks follow the workouts done, not the calendar: week 2 comes when week 1 is done. A day without training moves the workouts, it never skips one.
+  // s.days is always the week the user is in, s.at its number (syncWeeks), so everything that reads s.days sees the current week.
+  const many = (s) => s.weeks?.length > 1;
+  const moves = (s) => !s.fixed || many(s); // the workouts follow their order, whatever the day
+  const firstDay = (s) => (s.start ? weekStart(new Date(`${s.start}T12:00`).getTime()) : 0);
+  const waiting = (s, t = Date.now()) => many(s) && weekStart(t) < firstDay(s);
+  const weekNo = (s) => (many(s) ? Math.min(s.at || 0, s.weeks.length - 1) : 0);
+  // Reads the workouts done one by one, to find the place in the weeks. week: the one to do now. queue: what is left, in order. from: when this run began.
+  // A workout of a later week moves the user to that week. One of an earlier week only ticks it. s.set: a week chosen by hand, { k, t }.
+  function spot(data, s, now = Date.now()) {
+    const known = new Set(data.workouts.map((w) => w.id)), n = s.weeks.length, slots = s.weeks.map((w, week) => w.flatMap((id, day) => (id && known.has(id) ? [{ id, day, week, done: false }] : []))), all = slots.flat(), ids = new Set(all.map((x) => x.id));
+    if (!all.length) return null;
+    const began = s.began || 0, mine = data.sessions.filter((x) => x.start >= began && x.end < dayEnd(now) && (x.routineId ? x.routineId === s.id : ids.has(x.workoutId))).sort((a, b) => a.end - b.end);
+    let k = 0, last = null, from = began, hand = s.set && s.set.k < n && s.set.t >= began && s.set.t < dayEnd(now) ? s.set : null;
+    const moveOn = (t) => { while (slots[k].every((x) => x.done)) if (++k === n) { k = 0; from = t; all.forEach((x) => { x.done = false; }); } };
+    const choose = () => { k = hand.k; if (slots[k].every((x) => x.done)) slots.slice(k).flat().forEach((x) => { x.done = false; }); last = hand = null; moveOn(from); };
+    moveOn(from);
+    for (const x of mine) {
+      if (hand && hand.t <= x.end) choose();
+      const open = (l) => l.find((y) => y.id === x.workoutId && !y.done), here = open(slots[k]), again = slots[k].some((y) => y.id === x.workoutId), hit = here || (again ? null : open(slots.slice(k + 1).flat()) || open(slots.slice(0, k).flat()));
+      if (!hit) continue;
+      hit.done = true;
+      if (hit.week >= k) { k = hit.week; last = { ...hit, end: x.end }; moveOn(x.end); }
+    }
+    if (hand) choose();
+    const left = slots[k].filter((x) => !x.done), after = last?.week === k ? left.filter((x) => x.day > last.day) : left;
+    return { week: k, last, from, mine, all, slots, queue: [...after, ...left.filter((x) => !after.includes(x)), ...slots.slice(k + 1).flat().filter((x) => !x.done)] };
+  }
+  // The workouts of a split of several weeks on the day of t: the ones done that day, or the one that comes up. The days of the week say when the user trains.
+  function inWeeks(data, split, t, now) {
+    const P = spot(data, split, now), day = dayOf(t), due = dayKey(t), from = dayStart(t), today = dayStart(now), monday = weekStart(now), make = (id, session) => { const workout = data.workouts.find((w) => w.id === id); return workout ? [{ split, workout, day, due, session }] : []; };
+    if (!P) return [];
+    const did = P.mine.filter((s) => s.end >= from && s.end < dayEnd(t)).flatMap((s) => make(s.workoutId, s));
+    if (did.length || from < today) return did;
+    const start = Math.max(firstDay(split), P.mine.some((s) => s.end >= today) ? dayEnd(now) : today);
+    let n = 0, count = start < shiftDay(monday, 7) ? P.mine.filter((s) => s.end >= monday).length : 0; // workouts of this week, never more than the week of the split has
+    for (let d = start; d <= from; d = shiftDay(d, 1)) {
+      if (d > start && !dayOf(d)) count = 0;
+      const x = P.queue[n] || P.all[(n - P.queue.length) % P.all.length], row = P.slots[x.week], on = count < row.length && row.some((y) => y.day === dayOf(d));
+      if (d === from) return on ? make(x.id) : [];
+      if (on) { n++; count++; }
+    }
+    return [];
+  }
+  // The week to show: the one of the next workout. When all the workouts of this calendar week are done, it stays on the last one done until Monday.
+  function weekAt(data, s, now = Date.now()) {
+    const P = waiting(s, now) ? null : spot(data, s, now);
+    if (!P) return 0;
+    if (!P.last || P.last.week === P.week || P.last.end < weekStart(now)) return P.week;
+    for (let d = dayStart(now); d < shiftDay(weekStart(now), 7); d = shiftDay(d, 1)) if (inWeeks(data, s, d, now).some((p) => !p.session)) return P.week;
+    return P.last.week;
   }
   // Workouts done in this run, out of all the workouts of all the weeks. The same workout can come back in several weeks.
   function progress(data, s, now = Date.now()) {
-    const from = runFrom(s, now), due = new Map(), did = new Map();
+    const from = (many(s) && spot(data, s, now)?.from) || s.began || 0, due = new Map(), did = new Map();
     for (const id of (s.weeks || [s.days]).flat()) if (id && data.workouts.some((w) => w.id === id)) due.set(id, (due.get(id) || 0) + 1);
     for (const x of data.sessions) if (due.has(x.workoutId) && x.start >= from && (!x.routineId || x.routineId === s.id)) did.set(x.workoutId, (did.get(x.workoutId) || 0) + 1);
     let done = 0, total = 0;
     for (const [id, n] of due) { total += n; done += Math.min(n, did.get(id) || 0); }
     return { done, total };
   }
-  // Starts a split of several weeks again at week 1: this week, or later (at: a moment in the first week). History stays, it just no longer counts for this run.
-  function restart(s, at = Date.now(), now = Date.now()) { s.start = weekKey(at); s.began = now; }
-  // Makes this week the week k (from 0), in the same run.
-  function setWeek(s, k, now = Date.now()) { const from = runFrom(s, now); if (from) s.began = from; s.start = weekKey(shiftDay(weekStart(now), -7 * k)); }
+  // Starts a split of several weeks again at week 1: now, or later (at: a moment in the first week). History stays, it just no longer counts for this run.
+  function restart(s, at = Date.now(), now = Date.now()) { s.start = weekKey(at); s.began = now; delete s.set; }
+  // Puts the user in the week k (from 0), in the same run. A week already finished is done again. Call syncWeeks after it.
+  function setWeek(s, k, now = Date.now()) { s.set = { k, t: now }; }
   // s.at: the week s.days belongs to. A change made to s.days goes back to that week first.
   function syncWeeks(data, now = Date.now()) {
     for (const s of data.routines) {
-      if (!(s.weeks?.length > 1)) { delete s.at; continue; }
+      if (!many(s)) { delete s.at; delete s.set; continue; }
       if (s.at != null && s.at < s.weeks.length && s.days !== s.weeks[s.at]) s.weeks[s.at] = s.days;
-      s.at = weekNo(s, now); s.days = s.weeks[s.at];
+      s.at = weekAt(data, s, now); s.days = s.weeks[s.at];
     }
   }
   const followed = (data) => data.plan.map((id) => data.routines.find((r) => r.id === id)).filter(Boolean);
@@ -287,8 +328,9 @@ export function createEngine(overrides = {}, custom = []) {
   function planned(data, t, splits = followed(data), now = t) {
     const day = dayOf(t), due = dayKey(t);
     return splits.flatMap((split) => {
+      if (many(split)) return inWeeks(data, split, t, now);
       if (!split.fixed) return inOrder(data, split, t, now);
-      const days = daysAt(split, t), workout = days[day] && data.workouts.find((w) => w.id === days[day]);
+      const days = split.days, workout = days[day] && data.workouts.find((w) => w.id === days[day]);
       if (!workout) return [];
       const session = data.sessions.find((s) => !(s.start < split.began) && (s.due ? s.due === due && s.routineId === split.id : s.workoutId === workout.id && dayKey(s.end) === due));
       return [{ split, workout, day, due, session }];
@@ -1039,8 +1081,8 @@ export function createEngine(overrides = {}, custom = []) {
     // The boss stays with its workout. In a flexible split, it moves with it when a day is missed or done early. If the workout moved to next week, another boss comes.
     // due '': no day left for it, so the next workout with the exercise takes it.
     const stays = (b) => {
-      const has = (w) => w.id === b.workout && (b.type === 'revanche' || w.items.some((i) => i.ex === (b.from || b.ex))), hosts = plan_.filter((p) => has(p.workout)), next = hosts.find((p) => !p.split.fixed && !p.session);
-      return hosts.some((p) => p.due === b.due) ? b : next ? { ...b, due: next.due } : hosts.some((p) => !p.split.fixed) ? { ...b, due: '' } : followed(data).some((s) => !s.fixed && madeOf(data, s).some(has)) ? chooseBoss(data, state, now) || { ...b, due: '' } : null;
+      const has = (w) => w.id === b.workout && (b.type === 'revanche' || w.items.some((i) => i.ex === (b.from || b.ex))), hosts = plan_.filter((p) => has(p.workout)), next = hosts.find((p) => moves(p.split) && !p.session);
+      return hosts.some((p) => p.due === b.due) ? b : next ? { ...b, due: next.due } : hosts.some((p) => moves(p.split)) ? { ...b, due: '' } : followed(data).some((s) => moves(s) && madeOf(data, s).some(has)) ? chooseBoss(data, state, now) || { ...b, due: '' } : null;
     };
     if (had?.sig === sig) {
       const b = had.boss && !state.week.fight && stays(had.boss);
@@ -1090,7 +1132,7 @@ export function createEngine(overrides = {}, custom = []) {
     const low = Object.entries(state.parts).some(([id, m]) => m.xp > 0 && m.daysLeft != null && m.daysLeft > 0 && m.daysLeft < 2 && !type((e) => (id === 'cardio' ? e.muscles.cardio : e.parts[id]) >= least(id))), recentPr = state.sessions.slice(-4).some((x) => state.results[x.id].prs.length);
     // The exercise closest to improving: the one that improved most often lately, and is not being rebuilt.
     const beat = items.map((i) => { const h = state.ex[i.ex]?.history.slice(-5) || [], e = getEx(i.ex); return h.length && e.category !== 'mobility' && suggest(i.ex, i, state, data.settings, now).kind !== 'down' ? [h.filter((x, n) => n && (x.best > h[n - 1].best * 1.0001 || (x.best >= h[n - 1].best * 0.9999 && x.total > h[n - 1].total))).length / Math.max(1, h.length - 1), e] : null; }).filter(Boolean).sort((a, b) => b[0] - a[0])[0]?.[1];
-    const fits = { cooldown: !type((e) => e.category === 'mobility'), turbine: !type((e) => e.type === 'cardio'), ontime: next.split.fixed && next.due >= dayKey(now), battery: low, beat: !!beat, records: recentPr };
+    const fits = { cooldown: !type((e) => e.category === 'mobility'), turbine: !type((e) => e.type === 'cardio'), ontime: !moves(next.split) && next.due >= dayKey(now), battery: low, beat: !!beat, records: recentPr };
     const pool = T.perks.filter((p) => (p.boss == null || p.boss === boss) && (fits[p.id] ?? true)).map((p) => (p.id !== 'beat' ? p : { ...p, ex: beat.id, name: p.names[PARTS[beat.main[0]]?.bar] || p.name, text: p.text.replace('{exercise}', beat.name) }));
     const out = ['safe', 'work', 'hard'].flatMap((k) => draw(pool.filter((p) => p.kind === k), 1, 'card' + k + s.id));
     return [...out, ...draw(pool.filter((p) => !out.includes(p)), T.run.choices - out.length, 'card' + s.id)];
@@ -1134,6 +1176,6 @@ export function createEngine(overrides = {}, custom = []) {
     return out;
   }
 
-  return { T, exercises, getEx, variantNow, pastLevels, weekNo, waiting, progress, restart, setWeek, daysAt, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
+  return { T, exercises, getEx, variantNow, pastLevels, weekNo, waiting, moves, spot, progress, restart, setWeek, syncWeeks, maxFor, family, borrowed, level, rank, e1rm, performance, windows, kind, followed, planned, week, missed, typical, planIds, weekLength, nextUp, derive, suggest, step, reference, quality, worth, repsAt, follow, tally, ladders, skillBest, skillProgress, schemeOf, amount, goalValue, unitKg,
     strengthTier, nextVersion, stepGoal, programInfo, bossOf, bossesOf, bossGoal, bossResult, bossFor, addBoss, chooseBoss, prepareWeek, cards };
 }

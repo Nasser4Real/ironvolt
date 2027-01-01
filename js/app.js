@@ -249,7 +249,7 @@ function today() {
   const items = todaysSessions().flatMap((s) => s.items);
   if (data.active) items.push(...data.active.items);
   const finished = items.length > 0;
-  const left = E.planned(data, Date.now()).filter((p) => !p.session && p.workout.id !== data.active?.workoutId && (p.split.fixed || p.split.id !== data.active?.routineId));
+  const left = E.planned(data, Date.now()).filter((p) => !p.session && p.workout.id !== data.active?.workoutId && (!E.moves(p.split) || p.split.id !== data.active?.routineId));
   left.forEach((p) => items.push(...planItems(p.workout)));
   const rest = !items.length;
   if (rest) { const n = E.nextUp(data); if (n) items.push(...planItems(n.workout)); }
@@ -358,14 +358,14 @@ const progressBar = (s) => { if (!multi(s)) return ''; const p = E.progress(data
 const underway = (s) => multi(s) && !E.waiting(s) && (E.weekNo(s) > 0 || E.progress(data, s).done > 0);
 // Continue, or start again at week 1? Returns '' (cancelled), 'on' or 'again'. Starting again is done here, saving is up to the caller.
 async function askStart(s, on) {
-  const now = Date.now(), t = dayOf(now), gone = s.weeks[0].flatMap((id, i) => (i < t && getWorkout(id) ? [DAYS[i]] : [])), p = E.progress(data, s);
-  const c = await sheet(on ? `Continue ${s.name}?` : 'Start again at week 1?', `<p class="dim">${p.done} of ${plural(p.total, 'workout')} done, week ${E.weekNo(s) + 1} of ${s.weeks.length}.</p><p class="dim small">Starting again puts the bar back to 0. Your history, your levels and the changes you made to the weeks stay.${gone.length ? ` This week, ${gone.join(' and ')} already went by.` : ''}</p>`, [
-    ...(on ? [['on', `Continue at week ${E.weekNo(s) + 1}`, 'big']] : []), ['now', `Start at week 1${t ? ', this week' : ''}`, on ? 'line' : 'big'], ...(t ? [['monday', 'Start at week 1, next Monday', 'line']] : []), ['', 'Cancel', 'text dim center']]);
+  const now = Date.now(), t = dayOf(now), p = E.progress(data, s);
+  const c = await sheet(on ? `Continue ${s.name}?` : 'Start again at week 1?', `<p class="dim">${p.done} of ${plural(p.total, 'workout')} done, week ${E.weekNo(s) + 1} of ${s.weeks.length}.</p><p class="dim small">Starting again puts the bar back to 0. Your history, your levels and the changes you made to the weeks stay.</p>`, [
+    ...(on ? [['on', `Continue at week ${E.weekNo(s) + 1}`, 'big']] : []), ['now', `Start at week 1${t ? ', now' : ''}`, on ? 'line' : 'big'], ...(t ? [['monday', 'Start at week 1, next Monday', 'line']] : []), ['', 'Cancel', 'text dim center']]);
   if (!c || c === 'on') return c || '';
   E.syncWeeks(data); E.restart(s, c === 'monday' ? weekStart(now) + 7.5 * DAY : now); E.syncWeeks(data);
   return 'again';
 }
-const startText = (s) => `${s.name}: week 1 starts ${E.waiting(s) ? 'on Monday' : 'this week'}.`;
+const startText = (s) => `${s.name}: week 1 starts ${E.waiting(s) ? 'on Monday' : 'now'}.`;
 const circles = (s) => `<div class="week" role="img" aria-label="${esc(s.days.map((id, i) => getWorkout(id) && `${DAYS[i]}: ${getWorkout(id).name}`).filter(Boolean).join(', ') || 'No day planned yet')}">${s.days.map((id) => { const w = getWorkout(id); return w ? dot(w, letterOf(s, id)) : '<span class="dot off"></span>'; }).join('')}</div>`;
 const splitNames = (s) => (multi(s) ? weekIds(s.days) : s.workouts).map((id) => getWorkout(id)).filter(Boolean).map((w) => { const l = letterOf(s, w.id); return `<span class="tag" style="--c:${KINDS[E.kind(w)].color}"><b>${l}</b>${esc(w.name.replace(new RegExp(` ${l}$`), ''))}</span>`; }).join(s.fixed ? '' : '<i aria-hidden="true">›</i>') || '<span>No workouts yet</span>';
 // The label of a split: its level, or the level of its program.
@@ -409,7 +409,7 @@ const legend = () => `<div class="legend">${Object.values(KINDS).map((k) => `<sp
 const weekColors = () => E.typical(data).map((l) => (l.length ? KINDS[E.kind(l[0].workout)].color : null));
 const inDays = (n) => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `${n > 6 ? 'next' : 'on'} ${DAYS[(dayOf(Date.now()) + n) % 7]}`);
 // A flexible split can always be trained earlier than its next day.
-const whenNext = (n) => `${inDays(n.inDays)}${n.inDays && !n.split.fixed ? ' or sooner' : ''}`;
+const whenNext = (n) => `${inDays(n.inDays)}${n.inDays && E.moves(n.split) ? ' or sooner' : ''}`;
 // Home: the splits followed now, on one scale with an arrow on today.
 let arrowFrom = null;
 function splitBoard() {
@@ -697,8 +697,8 @@ function weeksCard(s, k) {
   const n = s.weeks?.length || 1, draft = route().draft ?? n, cur = E.weekNo(s), P = PROGRAMS.find((x) => x.id === s.program);
   const change = draft === n ? '' : `<p class="dim small">${draft > n ? `${draft - n === 1 ? `Week ${draft}` : `Weeks ${n + 1} to ${draft}`} will start as a copy of week ${n}.${s.fixed ? '' : ' The days get locked: each week keeps its own days.'}` : `${n - draft === 1 ? `Week ${n}` : `Weeks ${draft + 1} to ${n}`} will be removed. The workouts stay in Workouts.`}</p>${btn('weeksApply', 'VALIDATE', 'big', `data-id="${s.id}"`)}`;
   return `<section class="card"><div class="between"><h3>Weeks</h3>${stepper('weeksDraft', plural(draft, 'week'), `data-id="${s.id}"`, 'One week less', 'One week more', draft < 2)}</div>${change}
-    ${n > 1 ? `${progressBar(s)}${E.waiting(s) ? '<p class="accent small">Week 1 starts on Monday.</p>' : ''}<div class="between"><span class="dim small">This week is</span>${stepper('weekNow', `Week ${cur + 1}`, `data-id="${s.id}"`, 'Back one week', 'On one week')}</div>
-    <div class="weeks">${s.weeks.map((_, i) => btn('weekShow', i + 1, `chip ${i === k ? 'on' : ''} ${i === cur ? 'now' : ''}`, `data-k="${i}" aria-pressed="${i === k}" aria-label="Week ${i + 1}${i === cur ? ', this week' : ''}"`)).join('')}</div>
+    ${n > 1 ? `${progressBar(s)}${E.waiting(s) ? '<p class="accent small">Week 1 starts on Monday.</p>' : ''}<div class="between"><span class="dim small">You are in</span>${stepper('weekNow', `Week ${cur + 1}`, `data-id="${s.id}"`, 'Back one week', 'On one week')}</div>
+    <div class="weeks">${s.weeks.map((_, i) => btn('weekShow', i + 1, `chip ${i === k ? 'on' : ''} ${i === cur ? 'now' : ''}`, `data-k="${i}" aria-pressed="${i === k}" aria-label="Week ${i + 1}${i === cur ? ', the current one' : ''}"`)).join('')}</div>
     ${underway(s) ? btn('restartSplit', 'Start again at week 1', 'line', `data-id="${s.id}"`) : ''}
     ${P?.notes?.[k + 1] ? `<div class="note">${icon('shield', 18)}<span>${esc(P.notes[k + 1])}</span></div>` : ''}` : '<p class="dim small">A split can last several weeks, each with its own days. After the last week, it starts again.</p>'}</section>`;
 }
@@ -717,7 +717,7 @@ V.split = ({ id, edit, wk }) => {
     ${weeksCard(s, k)}
     <section class="card"><div class="between"><h3>${k != null ? `Training days, week ${k + 1}` : 'Training days'}</h3>${s.fixed && k == null ? `<span class="dim small">${daysText(s)}</span>` : ''}</div>
       ${multi(s) ? '' : `<div class="seg">${[[0, 'swap', 'Flexible'], [1, 'lock', 'Locked']].map(([v, i, t]) => btn('lockSplit', `${icon(i, 18)} ${t}`, !!v === !!s.fixed ? 'on' : '', `data-id="${s.id}" data-v="${v || ''}" aria-pressed="${!!v === !!s.fixed}"`)).join('')}</div>`}
-      <p class="dim small">${multi(s) ? 'Each workout stays on its day. Tap a day to change it for this week only.' : s.fixed ? 'Each workout stays on its day.' : 'Your workouts follow their order, whatever day you train. A missed day moves them, it never skips one.'}</p>
+      <p class="dim small">${multi(s) ? 'The workouts follow their order. A missed day moves them, it never skips one: the next week starts when this one is done. Tap a day to change it for this week only.' : s.fixed ? 'Each workout stays on its day.' : 'Your workouts follow their order, whatever day you train. A missed day moves them, it never skips one.'}</p>
       ${!s.fixed ? (list.length ? dayPicker(s.days, `data-id="${s.id}"`) : '<p class="dim">Add your workouts below, in the order you want to do them.</p>') : `${dayHead()}
       <div class="week">${days.map((x, i) => { const w = getWorkout(x); return btn('day', w ? dot(w, letterOf(s, x)) : `<span class="dot off add">${icon('plus', 16)}</span>`, 'cell', `${at} data-day="${i}" aria-label="${DAYS[i]}: ${esc(w?.name || 'rest day')}. Tap to change"`); }).join('')}</div>
       <p class="dim small">Tap a day to choose its workout.</p>`}</section>
@@ -1276,10 +1276,10 @@ const A = {
       arrange(data, E); changed(); render(true); return;
     }
     // Followed before: go on where the weeks are now, or from week 1.
-    const { start, began } = s, how = underway(s) ? await askStart(s, true) : 'on';
+    const { start, began, set } = s, how = underway(s) ? await askStart(s, true) : 'on';
     if (!how) return;
     if (await fitPlan([...data.plan, d.id])) { if (how === 'again') toast(startText(s)); else if (splitDays(s)) toast(`${s.name}: ${dayNames(s.days)}.`); }
-    else if (how === 'again') { E.syncWeeks(data); s.start = start; if (began) s.began = began; else delete s.began; E.syncWeeks(data); }
+    else if (how === 'again') { E.syncWeeks(data); s.start = start; if (began) s.began = began; else delete s.began; if (set) s.set = set; E.syncWeeks(data); }
   },
   arrange: async () => { route().move = null; data.profile.byHand = false; if (await fitPlan()) toast('Your week is arranged.'); },
   perWeek: (d) => {
@@ -1314,7 +1314,7 @@ const A = {
     const w = getWorkout(d.id);
     // Opened from the Workouts tab: it still counts for today's plan if it is planned today.
     const p = d.due ? { split: getSplit(d.split), due: d.due } : E.planned(data, Date.now()).find((x) => x.workout.id === w.id && !x.session)
-      || E.followed(data).filter((s) => !s.fixed && s.workouts.includes(w.id)).map((split) => ({ split, due: dayKey(Date.now()) }))[0]; // a flexible split goes on from any of its workouts
+      || E.followed(data).filter((s) => E.moves(s) && s.workouts.includes(w.id)).map((split) => ({ split, due: dayKey(Date.now()) }))[0]; // a flexible split, or one of several weeks, goes on from any of its workouts
     data.active = { id: uid(), start: Date.now(), workoutId: w.id, name: w.name, routineId: p?.split.id || null, due: p?.due, slot: p ? dayOf(new Date(`${p.due}T12:00`)) : null, runLength: p ? E.weekLength(data) || 1 : null,
       items: w.items.filter((i) => E.getEx(i.ex)).map((i) => liveItem(i)), rest: null };
     const boss = E.bossFor(data, state, w.id, p?.due);
@@ -1495,12 +1495,12 @@ const A = {
     if (m > 1) { s.weeks = weeks; s.fixed = true; s.start ||= weekKey(Date.now()); } else { s.days = weeks[0]; delete s.weeks; delete s.start; delete s.at; }
     delete r.draft; delete r.wk; makeRoom(s); changed(); render(true); toast(m > 1 ? `${s.name} lasts ${m} weeks.` : `${s.name} is one week again.`);
   },
-  weekNow: (d) => { const s = getSplit(d.id), n = s.weeks.length, k = (E.weekNo(s) + +d.d + n) % n; E.setWeek(s, k); delete route().wk; changed(); render(true); toast(`This week is week ${k + 1}.`); },
+  weekNow: (d) => { const s = getSplit(d.id), n = s.weeks.length, k = (E.weekNo(s) + +d.d + n) % n; E.setWeek(s, k); delete route().wk; changed(); render(true); toast(`You are in week ${k + 1}.`); },
   restartSplit: async (d) => { const s = getSplit(d.id); if (!await askStart(s)) return; delete route().wk; makeRoom(s); changed(); render(true); toast(startText(s)); },
   weekShow: (d) => { route().wk = +d.k; render(true); },
   addProgramSplit: async (d) => {
     const P = PROGRAMS.find((x) => x.id === d.id), n = P.weeks.flat().filter(Boolean).length;
-    const c = await sheet(`Add ${P.name}?`, `<p class="dim">${esc(P.text)}</p><p class="dim small">${plural(n, 'workout')} in one split of ${P.weeks.length} weeks, on locked days. It starts this week, with week 1. You can change the week and the days in the split.</p>`,
+    const c = await sheet(`Add ${P.name}?`, `<p class="dim">${esc(P.text)}</p><p class="dim small">${plural(n, 'workout')} in one split of ${P.weeks.length} weeks. It starts now, with week 1, and each week starts when the one before is done. You can change the week and the days in the split.</p>`,
       [['only', 'Follow only this program', 'big'], ['with', 'Follow it with my splits', 'line'], ['add', 'Only add it', 'line'], ['', 'Cancel', 'text dim center']]);
     if (!c) return;
     const s = addProgram(data, P, E);

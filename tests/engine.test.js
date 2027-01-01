@@ -1,6 +1,6 @@
 // Run on a Mac, from the app folder:
 // /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc -m tests/engine.test.js
-import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, spread } from '../js/engine.js';
+import { createEngine, DAY, LB, weekKey, weekStart, activeDays, dayKey, shiftDay, spread } from '../js/engine.js';
 import { fakeHistory, fakeSession } from '../js/dev.js';
 import { freshData, migrate, readBackup, suggestPlan, applyPlan, canDo, refill, DATA_VERSION, PROGRAMS, rxItem, addProgram, setLevel, changedByHand, hasLevels, levelDays, findPlans, starter, setVariants } from '../js/store.js';
 import { LEVELS } from '../js/levels.js';
@@ -689,25 +689,58 @@ for (let w = 0; w < 52; w++) ['w-push', 'w-pull', 'w-cardio', 'w-legs'].forEach(
     const s6 = E.suggest('cable-triceps-kickback', kick(up)[0], E.derive({ ...freshData(E), sessions: was.sessions }, T0), { unit: 'kg' }); out('first cable kickback after dumbbell 5 kg x 20:', s6.weight, s6.why);
   }
   d.plan = [s.id];
-  const names = (t) => E.planned(d, t).map((p) => p.workout.name);
-  ok(names(T0)[0] === 'W1 Full Body 1' && names(T0 + 7 * DAY)[0] === 'W2 Legs 1' && names(T0 + 12 * 7 * DAY)[0] === 'W1 Full Body 1', 'pw2: week 2 after week 1, week 1 again after week 12');
-  E.syncWeeks(d, T0 + 7 * DAY); ok(s.days === s.weeks[1] && s.at === 1, 'the days of this week');
-  { // progress and starting again
-    const x = JSON.parse(JSON.stringify(d)), q = x.routines.find((r) => r.id === s.id), W5 = T0 + 30 * DAY, ses = (k, t) => { const day = q.weeks[k].findIndex(Boolean); return { id: 's' + k + t, workoutId: q.weeks[k][day], routineId: q.id, due: dayKey(weekStart(t) + (day + 0.5) * DAY), start: t, end: t + 36e5, items: [] }; };
-    x.sessions = [ses(0, T0), ses(1, T0 + 7 * DAY), ses(1, T0 + 8 * DAY)];
-    const p = E.progress(x, q, W5); ok(p.done === 2 && p.total === 66, 'progress: each workout counts once', p);
-    ok(E.weekNo(q, W5) === 4, 'progress: week 5 by the calendar');
-    E.setWeek(q, 2, W5); ok(E.weekNo(q, W5) === 2 && E.progress(x, q, W5).done === 2, 'another week: what is done stays done');
-    x.sessions.push(ses(2, W5 - DAY)); E.restart(q, W5, W5); E.syncWeeks(x, W5);
-    ok(E.weekNo(q, W5) === 0 && E.progress(x, q, W5).done === 0 && x.sessions.length === 4, 'start again: week 1, 0 done, history kept');
-    ok(E.week(x, W5).flat().every((l) => !l.session) && E.week(x, W5).flat().length === q.weeks[0].filter(Boolean).length, 'start again: a workout of the run before does not tick a day of the new week 1');
-    x.sessions.push(ses(0, W5 + 6e4)); ok(E.progress(x, q, W5 + DAY).done === 1, 'start again: new workouts count');
-    ok(E.progress(x, q, W5 + 85 * DAY).done === 0 && E.weekNo(q, W5 + 84 * DAY) === 0, 'after the last week the bar starts from 0');
-    E.setWeek(q, 1, W5 + 85 * DAY); ok(E.progress(x, q, W5 + 85 * DAY).done === 0, 'second run, another week: the first run stays out');
-    E.restart(q, W5 + 7 * DAY, W5); E.syncWeeks(x, W5);
-    ok(E.waiting(q, W5) && !E.week(x, W5).flat().length && E.week(x, W5 + 7 * DAY).flat()[0].workout.name === 'W1 Full Body 1' && E.nextUp(x, W5)?.workout.name === 'W1 Full Body 1', 'start again next Monday: nothing before');
+  // The weeks follow the workouts done, not the calendar
+  const W1 = s.weeks[0].filter(Boolean), at = (t, h = 18) => t + h * 36e5, name = (x, id) => x.workouts.find((w) => w.id === id).name, copy = () => { const x = JSON.parse(JSON.stringify(d)); return [x, x.routines.find((r) => r.id === s.id)]; };
+  const M = weekStart(T0), D = (n) => shiftDay(M, n) + 10 * 36e5; // day n from the Monday of week 1, at 10:00
+  const did = (id, t, more = {}) => ({ id: 's' + id + t, workoutId: id, routineId: s.id, due: dayKey(t), start: t, end: t + 36e5, items: [], ...more });
+  const board = (x, now) => E.week(x, now).map((l) => l.map((p) => name(x, p.workout.id) + (p.session ? '*' : '')).join()), num = (x, q, now) => { E.syncWeeks(x, now); return E.weekNo(q) + 1; };
+  d.plan = [s.id];
+  {
+    const [x, q] = copy();
+    ok(num(x, q, D(0)) === 1 && board(x, D(0)).join('|') === 'W1 Full Body 1|W1 Full Body 2||W1 Full Body 3|W1 Full Body 4|W1 Full Body 5 (pump day)|', 'week 1: each workout on its day', board(x, D(0)));
+    ok(num(x, q, D(21)) === 1 && E.nextUp(x, D(21)).workout.name === 'W1 Full Body 1', 'three weeks without training: still week 1');
+    // the case of the bug: 3 workouts done, then Monday comes
+    x.sessions = [did(W1[0], D(3)), did(W1[1], D(4)), did(W1[2], D(5))];
+    for (const day of [6, 7, 9, 11, 20]) ok(num(x, q, D(day)) === 1 && E.nextUp(x, D(day)).workout.name === 'W1 Full Body 4', '3 workouts of week 1 done: the next one is the 4th, day ' + day, E.nextUp(x, D(day)).workout.name);
+    ok(board(x, D(11)).slice(4).join('|') === 'W1 Full Body 4|W1 Full Body 5 (pump day)|', 'on Friday: the 4th today, the 5th on Saturday', board(x, D(11)));
+    ok(board(x, D(7)).join('|') === 'W1 Full Body 4|W1 Full Body 5 (pump day)|W2 Legs 1|W2 Push 1|W2 Pull 1|W2 Legs 2|', 'the end of week 1, then week 2 right after', board(x, D(7)));
+    ok(E.progress(x, q, D(11)).done === 3 && !E.missed(x, q, D(11)).some(Boolean), 'progress: 3 done');
+    // without a link to the split (started from the Workouts tab before this version)
+    x.sessions.forEach((z) => { delete z.routineId; delete z.due; }); ok(num(x, q, D(11)) === 1 && E.nextUp(x, D(11)).workout.name === 'W1 Full Body 4', 'old sessions without a split count too');
+    x.sessions.push(did(W1[3], D(11)), did(W1[4], D(12)));
+    ok(num(x, q, D(12)) === 1 && num(x, q, D(13)) === 1 && num(x, q, D(14)) === 2 && E.nextUp(x, D(13)).workout.name === 'W2 Legs 1' && E.nextUp(x, D(13)).inDays === 1, 'all done: week 1 until Sunday, week 2 on Monday');
+    ok(board(x, D(14)).join('|') === 'W2 Legs 1|W2 Push 1|W2 Pull 1|W2 Legs 2|W2 Push 2|W2 Pull 2|', 'week 2 on its days', board(x, D(14)));
   }
-  s.days[2] = null; E.syncWeeks(d, T0 + 14 * DAY); ok(s.weeks[1][2] === null && s.days === s.weeks[2], 'a change goes back to its week');
+  { // order, extra workouts, a week chosen by hand
+    const [x, q] = copy(), W2 = q.weeks[1].filter(Boolean);
+    x.sessions = [did(W1[0], D(0)), did(W1[0], D(1)), did(W1[3], D(3))]; ok(E.nextUp(x, D(4)).workout.id === W1[4] && E.spot(x, q, D(4)).queue.slice(0, 4).map((y) => y.id).join() === [W1[4], W1[1], W1[2], W2[0]].join(), 'after a workout done early: the next one, then the ones left, then week 2');
+    x.sessions.push(did(W2[0], D(5))); ok(num(x, q, D(7)) === 2 && E.nextUp(x, D(7)).workout.id === W2[1], 'a workout of week 2: the user moved on');
+    E.setWeek(q, 0, D(7)); ok(num(x, q, D(7)) === 1 && E.nextUp(x, D(7)).workout.id === W1[1] && E.progress(x, q, D(7)).done === 3, 'back to week 1 by hand: only what is left of it');
+    x.sessions.push(did(W1[1], D(7) + 36e5), did(W1[2], D(8)), did(W1[4], D(9))); ok(num(x, q, D(14)) === 2 && E.nextUp(x, D(14)).workout.id === W2[1], 'then week 2, where it was');
+    E.setWeek(q, 0, D(14)); ok(num(x, q, D(14)) === 1 && E.nextUp(x, D(14)).workout.id === W1[0], 'back to a finished week: it is done again');
+    E.setWeek(q, 4, D(14)); ok(num(x, q, D(14)) === 5 && E.nextUp(x, D(14)).workout.name === 'W5 Full Body 1', 'on to week 5 by hand');
+    x.sessions.push(did(W2[2], D(15))); ok(num(x, q, D(16)) === 5, 'a workout of an older week does not go back');
+  }
+  { // twelve weeks, one day missed each week: every workout once, in order, then week 1 again
+    const [x, q] = copy(), seen = []; let t = D(0), n = 0;
+    for (; seen.length < 67 && n < 200; n++, t = shiftDay(t, 1)) { E.syncWeeks(x, t); if (n % 7 === 1) continue; const p = E.planned(x, t).find((y) => !y.session); if (p) { seen.push(p.workout.id); x.sessions.push(did(p.workout.id, t)); } }
+    ok(seen.slice(0, 66).join() === q.weeks.flat().filter(Boolean).join() && seen[66] === W1[0], 'a day missed each week: no workout is skipped, in order, then a new run', [seen.length, n]);
+    const p = E.progress(x, q, t); ok(p.done === 1 && p.total === 66, 'after the last week the bar starts from 0', p); out('66 workouts with a missed day a week, days:', n);
+  }
+  { // a copied split: the same workouts in each week
+    const x = freshData(E), q = x.routines.find((r) => r.workouts.length >= 3 && !r.weeks), ids = q.workouts.slice(0, 3), row = [ids[0], null, ids[1], null, ids[2], null, null]; Object.assign(q, { weeks: [row, [...row]], days: row, at: 0, fixed: true, start: dayKey(M) }); x.plan = [q.id]; x.sessions = [];
+    const go = (id, t) => x.sessions.push(did(id, t, { routineId: q.id })); go(ids[0], D(0)); go(ids[0], D(1)); ok(num(x, q, D(2)) === 1 && E.nextUp(x, D(2)).workout.id === ids[1], 'same workouts each week: one done twice is an extra');
+    go(ids[1], D(2)); go(ids[2], D(4)); ok(num(x, q, D(7)) === 2 && E.nextUp(x, D(7)).workout.id === ids[0], 'same workouts each week: week 2 when all are done');
+  }
+  { // starting again
+    const [x, q] = copy(), now = D(30); x.sessions = [did(W1[0], D(0)), did(W1[1], D(1))];
+    E.setWeek(q, 3, D(2)); E.restart(q, now, now); ok(num(x, q, now) === 1 && E.progress(x, q, now).done === 0 && x.sessions.length === 2 && E.nextUp(x, now).workout.id === W1[0], 'start again: week 1, 0 done, history kept');
+    ok(E.week(x, now).flat().every((l) => !l.session), 'start again: a workout of the run before does not tick a day of the new week 1');
+    x.sessions.push(did(W1[0], now + 6e4)); ok(E.progress(x, q, now + DAY).done === 1 && E.nextUp(x, now + DAY).workout.id === W1[1], 'start again: new workouts count');
+    E.restart(q, shiftDay(now, 7), now + 36e5 * 2); E.syncWeeks(x, now + 36e5 * 3); const mon = weekStart(shiftDay(now, 7)) + 36e5;
+    ok(E.waiting(q, now) && !E.week(x, now + 36e5 * 3).flat().filter((p) => !p.session).length && board(x, mon)[0] === 'W1 Full Body 1' && E.nextUp(x, now + 36e5 * 3)?.workout.id === W1[0], 'start again next Monday: nothing before');
+  }
+  s.days[2] = null; E.syncWeeks(d, T0); { const was = s.days; s.days = [...was]; s.days[0] = null; E.setWeek(s, 1, T0); E.syncWeeks(d, T0); ok(s.weeks[0][0] === null && s.days === s.weeks[1] && s.at === 1, 'a change goes back to its week'); }
 }
 // ---- past lifts: strength standards give back part of the levels ----
 {
